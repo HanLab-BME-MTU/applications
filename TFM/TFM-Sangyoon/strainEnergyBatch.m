@@ -2,6 +2,9 @@
 MLdirect=false;
 %% Read selectedFolders or MLs directly
 [pathAnalysisAll, MLNames, groupNames,usedSelectedFoldersMat, specificName] = chooseSelectedFolders;
+if isempty(pathAnalysisAll)
+    return
+end
 %% Load movieLists for each condition
 numConditions = numel(pathAnalysisAll);
 for k=1:numConditions

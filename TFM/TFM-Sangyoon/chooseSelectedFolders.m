@@ -95,6 +95,12 @@ if ~ischar(pathSFolders) && pathSFolders==0
     end
     if isempty(groupNames)
         disp('Nothing is happening')
+        pathAnalysisAll=[];
+        MLNames=[]; 
+        groupNames=[];
+        usedSelectedFoldersMat=[];
+        specificName=[];
+        refDirTif=[]; MLdirect=[];
         return
     end
     specificName = strjoin(groupNames);
