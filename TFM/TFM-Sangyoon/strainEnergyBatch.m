@@ -140,8 +140,17 @@ for ii=1:numConditions
             curSpreadAreaGroup{k} = curSECell_struct.area; % in um2
             curTotalForceCellPeriGroup{k} = seCellStruct.totalForceCellPeri; % in nN
             curTotalForceCellInsideGroup{k} = seCellStruct.totalForceCellInside; % in nN
-            curTotalDispCellPeriGroup{k} = seCellStruct.totalForceCellPeri; %in um3
-            curTotalDispCellInsideGroup{k} = seCellStruct.totalForceCellInside; %in um3
+            % Fixed: previously assigned totalForceCellPeri/Inside (nN) by mistake
+            if isfield(seCellStruct,'totalDispCellPeri') && isfield(seCellStruct,'totalDispCellInside')
+                curTotalDispCellPeriGroup{k} = seCellStruct.totalDispCellPeri; %in um3
+                curTotalDispCellInsideGroup{k} = seCellStruct.totalDispCellInside; %in um3
+            else
+                warning('strainEnergyBatch:missingDispField', ...
+                    'totalDispCellPeri/Inside not found in %s. Rerun StrainEnergyCalculationProcess.', ...
+                    curSEProc.outFilePaths_{2});
+                curTotalDispCellPeriGroup{k} = NaN;
+                curTotalDispCellInsideGroup{k} = NaN;
+            end
             curAvgDispCellPeriGroup{k} = seCellStruct.avgDispCellPeri; %in um
             curAvgDispCellInsideGroup{k} = seCellStruct.avgDispCellInside; %in um
 
@@ -276,7 +285,7 @@ for ii=1:numConditions
         
         avgForce_Cell_Group{ii,1}=curAvgForceCellGroup;
         avgForce_CellPeri_Group{ii,1}=curAvgForceCellPeriGroup;
-        avgForce_CellInside_Group{ii,1}=curTotalForceCellInsideGroup;
+        avgForce_CellInside_Group{ii,1}=curAvgForceCellInsideGroup; % fixed: was curTotalForceCellInsideGroup (nN)
         dAvgTraction_CellInside_Group{ii,1}  = curdAvgTractionCellInsideGroup;
 
         dAvgTractionPre_CellInside_Group{ii,1}  = curdAvgTractionPre_CellInside;
@@ -671,7 +680,7 @@ if isCellSeg
     print(h1,strcat(figPath,'/avgDispCellInside.tif'),'-dtiff')
 
     tableAvgDispCellInside_CellArray=table(avgDispCellInside_CellArray,'RowNames',nameList);
-    writetable(tableAvgDispCellInside_CellArray,strcat(dataPath,'/avgDispCell.csv'),'WriteRowNames',true)
+    writetable(tableAvgDispCellInside_CellArray,strcat(dataPath,'/avgDispCellInside.csv'),'WriteRowNames',true) % fixed: was overwriting avgDispCell.csv
 end
 %% Total force - Cell
 if isCellSeg
@@ -809,7 +818,7 @@ if isCellSeg
     h1=figure; 
     boxPlotCellArray(avgForceCellInside_CellArray,nameList,1,false,true)
     ylabel('Average traction (Pa)')
-    title('Average force in a cell interior')
+    title('Average traction in a cell interior')
     hgexport(h1,strcat(figPath,'/avgForceCellInside'),hgexport('factorystyle'),'Format','eps')
     hgsave(h1,strcat(figPath,'/avgForceCellInside'),'-v7.3')
     print(h1,strcat(figPath,'/avgForceCellInside.tif'),'-dtiff')
