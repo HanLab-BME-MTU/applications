@@ -7,8 +7,9 @@ function classifyMovieFilopodia(movieData)
 %      P4 settings preview calls): steerable-ridge-guided geodesic path from
 %      each tip to the body (follows curved shafts, no edge-normal gate),
 %      scored straight-ray fallback.
-%   2. Temporal regularization: straight-fallback frames whose angle departs
-%      from the track consensus are re-cast along the consensus angle.
+%   2. Temporal consistency: the base of each filopodium is anchored over time
+%      (running median); only consistently ridge-traced tracks keep curved
+%      paths, all other frames are straight shafts toward the anchored base.
 %   3. Merge: tip tracks lying on a longer filopodium's shaft (several tips
 %      detected on one filopodium) are merged into it and counted as shaft
 %      adhesions.
@@ -123,26 +124,48 @@ for t = 1:nF
     progressText(t/nF,'Pass A: shaft tracing');
 end
 
-%% temporal regularization of straight-fallback frames
-% A real filopodium does not change direction frame to frame. Frames whose
-% straight-ray angle deviates from the track's consensus angle are re-cast
-% along the consensus; ridge-guided frames are kept as traced.
-angTol = deg2rad(getfielddef(p,'TrackAngleTol',25));
+%% temporal consistency: anchor each filopodium's base over time
+% Per-frame tracing is independent, so the ridge corridor (which changes with
+% noise every frame) makes the same filopodium flip between a curved and a
+% straight shaft and makes its base jump. A real base sits almost still on
+% the cell edge, so:
+%   1. anchor(t) = running median (BaseSmoothWin frames) of the traced bases;
+%   2. a track is a "ridge track" only if >= RidgeTrackFrac of its frames were
+%      ridge-traced; in a ridge track, ridge paths whose base is within
+%      BaseJumpTol of the anchor are kept as traced;
+%   3. every other frame (straight tracks, outlier bases, failed frames) is
+%      re-cast as a straight shaft from the tip toward the anchor.
+bw     = max(1,round(getfielddef(p,'BaseSmoothWin',7)));
+bTol   = getfielddef(p,'BaseJumpTol',6);
+rFrac  = getfielddef(p,'RidgeTrackFrac',0.5);
 maxLen = getfielddef(p,'MaxShaftLen',200);
+minTipD= getfielddef(p,'MinTipDist',6);
 for f = 1:nTip
-    T = tr1{f}; okj = find([T.ok]);
-    if numel(okj) < 3, continue; end
-    a = [T(okj).ang]; a0 = atan2(mean(sin(a)),mean(cos(a)));
-    for j = okj(:)'
-        if strcmp(T(j).mode,'straight') && abs(atan2(sin(T(j).ang-a0),cos(T(j).ang-a0))) > angTol
-            t = tipTracks(f).frames(j);
-            x0 = double(tipTracks(f).pos(j,1)); y0 = double(tipTracks(f).pos(j,2));
-            [bs,Lb] = castRayToBody(x0,y0,a0,bodyByFrame{t},maxLen);
-            if ~isempty(bs)
-                tr1{f}(j).path = [x0 y0; bs]; tr1{f}(j).L = Lb; tr1{f}(j).ang = a0;
-                tr1{f}(j).mode = 'straight-track';
-            end
+    T = tr1{f}; okj = find([T.ok]); okj = okj(:); n = numel(okj);
+    if n < 3, continue; end
+    B = zeros(n,2);
+    for q = 1:n, B(q,:) = double(T(okj(q)).path(end,:)); end
+    Bs = movmedian(B, bw, 1);                         % n x 2 anchors
+    ridgeTrack = mean(strcmp({T(okj).mode},'ridge')) >= rFrac;
+    nAll = numel(T);
+    qAll = interp1(okj, (1:n)', (1:nAll)', 'nearest', 'extrap');   % nearest ok frame
+    for j = 1:nAll
+        t = tipTracks(f).frames(j);
+        if t<1 || t>nF || isempty(bodyByFrame{t}), continue; end
+        anchor = Bs(qAll(j),:);
+        x0 = double(tipTracks(f).pos(j,1)); y0 = double(tipTracks(f).pos(j,2));
+        if T(j).ok
+            dev = hypot(T(j).path(end,1)-anchor(1), T(j).path(end,2)-anchor(2));
+            if ridgeTrack && strcmp(T(j).mode,'ridge') && dev <= bTol, continue; end
         end
+        dA = hypot(anchor(1)-x0, anchor(2)-y0);
+        if dA < 1, continue; end
+        a = atan2(anchor(2)-y0, anchor(1)-x0);
+        [bs,Lb] = castRayToBody(x0,y0,a,bodyByFrame{t},maxLen);
+        if isempty(bs) || abs(Lb-dA) > 2*bTol, continue; end      % body is not where the anchor says
+        if ~T(j).ok && Lb < minTipD, continue; end                % do not revive tips at the edge
+        tr1{f}(j).ok = true; tr1{f}(j).path = [x0 y0; bs];
+        tr1{f}(j).L = Lb; tr1{f}(j).ang = a; tr1{f}(j).mode = 'anchored';
     end
 end
 

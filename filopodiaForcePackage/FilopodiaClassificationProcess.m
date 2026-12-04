@@ -158,7 +158,9 @@ classdef FilopodiaClassificationProcess < DataProcessingProcess
             funParams.MaxTortuosity   = 1.5;    % path length / chord limit
             funParams.WAngle          = 0.1;    % soft edge-normal prior (straight fallback)
             funParams.StraightAngleStep = 3;    % deg
-            funParams.TrackAngleTol   = 25;     % deg; temporal angle consistency
+            funParams.BaseSmoothWin   = 7;      % frames; running median of base position
+            funParams.BaseJumpTol     = 6;      % px; base deviation from anchor allowed
+            funParams.RidgeTrackFrac  = 0.5;    % fraction of ridge frames to keep curved paths
             funParams.MergeTips       = true;   % merge tips lying on a longer shaft
             funParams.MergeDist       = 5;      % px
             funParams.MergeFrac       = 0.5;    % fraction of common frames

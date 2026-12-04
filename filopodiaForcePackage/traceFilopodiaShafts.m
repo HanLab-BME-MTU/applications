@@ -170,11 +170,13 @@ if cur ~= 0, return; end
 % light smoothing of interior points (ends fixed)
 if size(pts,1) >= 5
     ps = pts;
-    for c = 1:2
-        tmp = conv(pts(:,c),ones(3,1)/3,'same');
-        ps(2:end-1,c) = tmp(2:end-1);
+    for pass = 1:3                      % 3 passes of a 3-point mean, ends fixed
+        for c = 1:2
+            tmp = conv(ps(:,c),ones(3,1)/3,'same');
+            ps(2:end-1,c) = tmp(2:end-1);
+        end
+        ps(1,:) = pts(1,:); ps(end,:) = pts(end,:);
     end
-    ps(1,:) = pts(1,:); ps(end,:) = pts(end,:);
     pts = ps;
 end
 path = double(pts);
