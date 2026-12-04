@@ -166,7 +166,16 @@ for f = 1:nTip
     fr{f} = tipTracks(f).frames(okj);
     tipP{f} = double(tipTracks(f).pos(okj,:));
     L{f} = [T(okj).L];
-    baseP{f} = cell2mat(arrayfun(@(j) double(T(j).path(end,:)), okj(:), 'unif', false));
+    baseP{f} = zeros(numel(okj),2);
+    for q = 1:numel(okj)
+        Pq = T(okj(q)).path;
+        if ~isnumeric(Pq) || size(Pq,2) ~= 2 || isempty(Pq)
+            error('FilopodiaClassification:badPath', ...
+                'tip track %d frame idx %d: path is class %s size %s (expected Nx2 numeric), mode %s', ...
+                f, okj(q), class(Pq), mat2str(size(Pq)), T(okj(q)).mode);
+        end
+        baseP{f}(q,:) = double(Pq(end,:));
+    end
     pth{f} = cellfun(@double,{T(okj).path},'unif',false); mode{f} = {T(okj).mode};
     a = [T(okj).ang]; angs(f) = atan2(mean(sin(a)),mean(cos(a)));
 end
