@@ -29,6 +29,7 @@ function out = traceFilopodiaShafts(tipXY, bodyMask, theta, res, shaftMask, p)
 %         mergedInto (0 = none)
 % Sangyoon J. Han / 2026
 
+tipXY = double(tipXY);
 n = size(tipXY,1);
 out = repmat(struct('tipPos',[NaN NaN],'basePos',[NaN NaN],'path',[], ...
     'L',NaN,'ang',NaN,'mode','none','ok',false,'mergedInto',0), n, 1);
@@ -36,6 +37,8 @@ for i = 1:n, out(i).tipPos = tipXY(i,:); end
 if n==0 || isempty(bodyMask) || ~any(bodyMask(:)), return; end
 
 [H,W] = size(bodyMask);
+if ~isempty(theta), theta = double(theta); end
+if ~isempty(res),   res   = double(res);   end
 maxLen   = gf(p,'MaxShaftLen',200);
 bodyMaxD = min(gf(p,'BodyMaxAngle',150),180);
 minTipD  = gf(p,'MinTipDist',6);
@@ -48,7 +51,7 @@ snapR    = gf(p,'RidgeSnap',6);
 maxTort  = gf(p,'MaxTortuosity',1.5);
 haveRes  = ~isempty(theta) && ~isempty(res);
 
-dOut = bwdist(bodyMask);
+dOut = double(bwdist(bodyMask));
 [gy,gx] = gradient(dOut);
 cen = regionprops(bodyMask,'Centroid'); bc = cen(1).Centroid;
 
@@ -174,7 +177,7 @@ if size(pts,1) >= 5
     ps(1,:) = pts(1,:); ps(end,:) = pts(end,:);
     pts = ps;
 end
-path = pts;
+path = double(pts);
 end
 
 function v = gf(s,n,d), if isfield(s,n)&&~isempty(s.(n)), v=s.(n); else, v=d; end, end

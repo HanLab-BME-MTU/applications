@@ -113,8 +113,8 @@ fprintf('Pass A: tracing shafts for %d tip tracks over %d frames...\n', nTip, nF
 progressText(0,'Pass A: shaft tracing','Filopodia P4 pass A');
 for t = 1:nF
     if ~isempty(obs{t}) && ~isempty(bodyByFrame{t})
-        xy = zeros(size(obs{t},1),2);
-        for q = 1:size(obs{t},1), xy(q,:) = tipTracks(obs{t}(q,1)).pos(obs{t}(q,2),:); end
+        xy = zeros(size(obs{t},1),2);  % double
+        for q = 1:size(obs{t},1), xy(q,:) = double(tipTracks(obs{t}(q,1)).pos(obs{t}(q,2),:)); end
         o = traceFilopodiaShafts(xy, bodyByFrame{t}, thetaByFrame{t}, resByFrame{t}, shaftByFrame_{t}, pw);
         for q = 1:size(obs{t},1)
             tr1{obs{t}(q,1)}(obs{t}(q,2)) = struct('ok',o(q).ok,'path',o(q).path,'L',o(q).L,'ang',o(q).ang,'mode',o(q).mode);
@@ -136,7 +136,7 @@ for f = 1:nTip
     for j = okj(:)'
         if strcmp(T(j).mode,'straight') && abs(atan2(sin(T(j).ang-a0),cos(T(j).ang-a0))) > angTol
             t = tipTracks(f).frames(j);
-            x0 = tipTracks(f).pos(j,1); y0 = tipTracks(f).pos(j,2);
+            x0 = double(tipTracks(f).pos(j,1)); y0 = double(tipTracks(f).pos(j,2));
             [bs,Lb] = castRayToBody(x0,y0,a0,bodyByFrame{t},maxLen);
             if ~isempty(bs)
                 tr1{f}(j).path = [x0 y0; bs]; tr1{f}(j).L = Lb; tr1{f}(j).ang = a0;
@@ -164,10 +164,10 @@ for f = 1:nTip
     if isempty(okj) || numel(okj)/numel(T) < reachFrac, continue; end
     keep(f) = true;
     fr{f} = tipTracks(f).frames(okj);
-    tipP{f} = tipTracks(f).pos(okj,:);
+    tipP{f} = double(tipTracks(f).pos(okj,:));
     L{f} = [T(okj).L];
-    baseP{f} = cell2mat(arrayfun(@(j) T(j).path(end,:), okj(:), 'unif', false));
-    pth{f} = {T(okj).path}; mode{f} = {T(okj).mode};
+    baseP{f} = cell2mat(arrayfun(@(j) double(T(j).path(end,:)), okj(:), 'unif', false));
+    pth{f} = cellfun(@double,{T(okj).path},'unif',false); mode{f} = {T(okj).mode};
     a = [T(okj).ang]; angs(f) = atan2(mean(sin(a)),mean(cos(a)));
 end
 
