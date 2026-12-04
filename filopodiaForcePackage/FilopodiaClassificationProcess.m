@@ -151,6 +151,17 @@ classdef FilopodiaClassificationProcess < DataProcessingProcess
             funParams.LenPenalty      = 0.6;
             funParams.MinReachFrac    = 0.5;
             funParams.VelSmoothWin    = 3;
+            % --- ridge-guided shaft tracing + tip merging (traceFilopodiaShafts) ---
+            funParams.RidgeGuide      = true;   % follow P1 steerable ridge corridor
+            funParams.RidgeBridge     = 2;      % px; dilation that closes ridge gaps
+            funParams.RidgeSnap       = 6;      % px; tip -> corridor snap radius
+            funParams.MaxTortuosity   = 1.5;    % path length / chord limit
+            funParams.WAngle          = 0.1;    % soft edge-normal prior (straight fallback)
+            funParams.StraightAngleStep = 3;    % deg
+            funParams.TrackAngleTol   = 25;     % deg; temporal angle consistency
+            funParams.MergeTips       = true;   % merge tips lying on a longer shaft
+            funParams.MergeDist       = 5;      % px
+            funParams.MergeFrac       = 0.5;    % fraction of common frames
             funParams.OutputDirectory = [outputDir filesep 'FilopodiaForcePackage' filesep 'FilopodiaClassification'];
         end
     end

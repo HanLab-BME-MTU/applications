@@ -2,19 +2,17 @@ function classifyMovieFilopodia(movieData)
 %CLASSIFYMOVIEFILOPODIA  Process 4. Assemble filopodia with temporally
 %consistent directions.
 %
-% Two-pass approach:
-%   Pass A (track-level, once): Assign ONE shaft direction per well-tracked
-%     tip track, using orientation consensus + shaft adhesion support pooled
-%     across ALL frames of that track. Directions are assigned jointly
-%     (confidence-ordered greedy) so neighboring filopodia stay consistent
-%     and shafts do not cross over the full movie.
-%   Pass B (frame-level): For each frame, project each tip's fixed direction
-%     to the current body mask -> base(t), L(t), shaft adhesions(t).
-%     Base moves slightly as the body mask changes, L(t) = tip-to-base length.
-%
-% This gives temporally continuous L(t) traces (same filopodium, same
-% direction, base only changes as body remodels) suitable for measuring
-% extension/retraction. Cross-frame chaotic direction changes are eliminated.
+% Steps:
+%   1. Per-frame shaft tracing with traceFilopodiaShafts (the same function the
+%      P4 settings preview calls): steerable-ridge-guided geodesic path from
+%      each tip to the body (follows curved shafts, no edge-normal gate),
+%      scored straight-ray fallback.
+%   2. Temporal regularization: straight-fallback frames whose angle departs
+%      from the track consensus are re-cast along the consensus angle.
+%   3. Merge: tip tracks lying on a longer filopodium's shaft (several tips
+%      detected on one filopodium) are merged into it and counted as shaft
+%      adhesions.
+%   4. Assembly: base(t), L(t) = arc length of the shaft path, shaft adhesions.
 % Sangyoon J. Han / 2026
 
 %% process & params
@@ -89,127 +87,168 @@ end
 tipIdx = find(tipEligible);
 tipTracks = adhesionTracks(tipIdx);
 
-%% trkOfAdh: adhesion k at frame t -> track index (into adhesionTracks)
-% adhesionInfo may be shorter than movieData.nFrames_ if detection (P2) did
-% not cover every frame; clamp to what is actually available.
+%% adhesionInfo coverage (P2 may cover fewer frames than the movie)
 nAdhF = numel(adhesionInfo);
 if nAdhF < nF
     warning('FilopodiaClassification:frameMismatch', ...
         'adhesionInfo has %d frames but movie has %d; using %d.', nAdhF, nF, nAdhF);
 end
-nFuse = min(nF, nAdhF);
-trkOfAdh = cell(1,nFuse);
-for t=1:nFuse
-    if isempty(adhesionInfo{t}), trkOfAdh{t}=zeros(1,0);
-    else, trkOfAdh{t}=zeros(1,numel(adhesionInfo{t})); end
+
+%% PASS A: per-frame shaft tracing (shared with the preview)
+% traceFilopodiaShafts follows the P1 steerable ridge corridor to the body
+% (curved shafts, no edge-normal assumption) and falls back to a scored
+% straight ray. Tip merging is done at track level below, so it is off here.
+nTip = numel(tipTracks);
+pw = p; pw.MergeTips = false;
+obs = cell(1,nF);                      % frame -> [tipIdx j]
+for f = 1:nTip
+    for j = 1:numel(tipTracks(f).frames)
+        t = tipTracks(f).frames(j);
+        if t>=1 && t<=nF, obs{t}(end+1,:) = [f j]; end %#ok<AGROW>
+    end
 end
-for i=1:nTr
-    tr=adhesionTracks(i);
-    for j=1:numel(tr.frames)
-        t=tr.frames(j); k=tr.featIdx(j);
-        if t>=1&&t<=nFuse&&k>=1&&k<=numel(trkOfAdh{t}), trkOfAdh{t}(k)=i; end
+tr1 = repmat({[]},1,nTip);             % per tip: struct array over its frames
+for f = 1:nTip, tr1{f} = repmat(struct('ok',false,'path',[],'L',NaN,'ang',NaN,'mode','none'), numel(tipTracks(f).frames),1); end
+fprintf('Pass A: tracing shafts for %d tip tracks over %d frames...\n', nTip, nF);
+progressText(0,'Pass A: shaft tracing','Filopodia P4 pass A');
+for t = 1:nF
+    if ~isempty(obs{t}) && ~isempty(bodyByFrame{t})
+        xy = zeros(size(obs{t},1),2);
+        for q = 1:size(obs{t},1), xy(q,:) = tipTracks(obs{t}(q,1)).pos(obs{t}(q,2),:); end
+        o = traceFilopodiaShafts(xy, bodyByFrame{t}, thetaByFrame{t}, resByFrame{t}, shaftByFrame_{t}, pw);
+        for q = 1:size(obs{t},1)
+            tr1{obs{t}(q,1)}(obs{t}(q,2)) = struct('ok',o(q).ok,'path',o(q).path,'L',o(q).L,'ang',o(q).ang,'mode',o(q).mode);
+        end
+    end
+    progressText(t/nF,'Pass A: shaft tracing');
+end
+
+%% temporal regularization of straight-fallback frames
+% A real filopodium does not change direction frame to frame. Frames whose
+% straight-ray angle deviates from the track's consensus angle are re-cast
+% along the consensus; ridge-guided frames are kept as traced.
+angTol = deg2rad(getfielddef(p,'TrackAngleTol',25));
+maxLen = getfielddef(p,'MaxShaftLen',200);
+for f = 1:nTip
+    T = tr1{f}; okj = find([T.ok]);
+    if numel(okj) < 3, continue; end
+    a = [T(okj).ang]; a0 = atan2(mean(sin(a)),mean(cos(a)));
+    for j = okj(:)'
+        if strcmp(T(j).mode,'straight') && abs(atan2(sin(T(j).ang-a0),cos(T(j).ang-a0))) > angTol
+            t = tipTracks(f).frames(j);
+            x0 = tipTracks(f).pos(j,1); y0 = tipTracks(f).pos(j,2);
+            [bs,Lb] = castRayToBody(x0,y0,a0,bodyByFrame{t},maxLen);
+            if ~isempty(bs)
+                tr1{f}(j).path = [x0 y0; bs]; tr1{f}(j).L = Lb; tr1{f}(j).ang = a0;
+                tr1{f}(j).mode = 'straight-track';
+            end
+        end
     end
 end
 
-%% PASS A: assign ONE direction per tip track (all frames jointly)
-fprintf('Pass A: assigning directions to %d tip tracks...\n', numel(tipTracks));
-progressText(0,'Pass A: direction assignment','Filopodia P4 pass A');
-trackDir = assignTrackDirections(tipTracks, adhesionInfo, trkOfAdh, ...
-    bodyByFrame, thetaByFrame, distByFrame, resByFrame, shaftByFrame_, p);
-progressText(1,'Pass A: direction assignment');
-fprintf('  -> %d filopodia assigned directions\n', numel(trackDir));
-
-%% PASS B: per-frame projection -> base(t), L(t), shaft adhesions(t)
+%% accept tracks (reach fraction), collect per-frame results
 dt  = movieData.timeInterval_; if isempty(dt), dt=1; end
 pix = movieData.pixelSize_;    if isempty(pix), pix=1; end
 sw  = max(1,round(getfielddef(p,'VelSmoothWin',3)));
 reachFrac = getfielddef(p,'MinReachFrac',0.5);
 band      = getfielddef(p,'ShaftBand',4);
+mergeD    = getfielddef(p,'MergeDist',5);
+mergeFrac = getfielddef(p,'MergeFrac',0.5);
+H = size(bodyByFrame{find(~cellfun(@isempty,bodyByFrame),1)},1);
+W = size(bodyByFrame{find(~cellfun(@isempty,bodyByFrame),1)},2);
 
-posByFrame.tip   = cell(1,nF);
-posByFrame.base  = cell(1,nF);
-posByFrame.shaft = cell(1,nF);
-shaftByFrame     = cell(1,nF);
+keep = false(1,nTip); fr = cell(1,nTip); L = cell(1,nTip); tipP = cell(1,nTip);
+baseP = cell(1,nTip); pth = cell(1,nTip); mode = cell(1,nTip); angs = nan(1,nTip);
+for f = 1:nTip
+    T = tr1{f}; okj = find([T.ok]);
+    if isempty(okj) || numel(okj)/numel(T) < reachFrac, continue; end
+    keep(f) = true;
+    fr{f} = tipTracks(f).frames(okj);
+    tipP{f} = tipTracks(f).pos(okj,:);
+    L{f} = [T(okj).L];
+    baseP{f} = cell2mat(arrayfun(@(j) T(j).path(end,:), okj(:), 'unif', false));
+    pth{f} = {T(okj).path}; mode{f} = {T(okj).mode};
+    a = [T(okj).ang]; angs(f) = atan2(mean(sin(a)),mean(cos(a)));
+end
+
+%% merge tip tracks that lie on another filopodium's shaft
+% Several adhesion tips are often detected along one filopodium. For each
+% pair (longer = parent), if the shorter track sits on the parent's path
+% (within MergeDist, not beyond the parent's end) in >= MergeFrac of their
+% common frames, it is the same filopodium: the longer track is kept, and the
+% shorter one becomes a shaft adhesion.
+mergedInto = zeros(1,nTip); mergedIds = cell(1,nTip);
+if getfielddef(p,'MergeTips',true)
+    kk = find(keep);
+    medL = nan(1,nTip); for f = kk, medL(f) = median(L{f}); end
+    [~,o] = sort(medL(kk),'descend'); kk = kk(o);
+    for a = 1:numel(kk)
+        A = kk(a);
+        for b = a+1:numel(kk)
+            B = kk(b);
+            if mergedInto(B)~=0 || mergedInto(A)~=0, continue; end
+            [com,ia,ib] = intersect(fr{A},fr{B});
+            if numel(com) < min(3,numel(fr{B})), continue; end
+            if min(hypot(tipP{A}(ia(1),1)-tipP{B}(ib(1),1), tipP{A}(ia(1),2)-tipP{B}(ib(1),2))) > maxLen, continue; end
+            nOn = 0;
+            for q = 1:numel(com)
+                [d,sp] = pathDistance(tipP{B}(ib(q),:), pth{A}{ia(q)});
+                if d <= mergeD && sp <= L{A}(ia(q)) + mergeD, nOn = nOn+1; end
+            end
+            if nOn/numel(com) >= mergeFrac
+                mergedInto(B) = A;
+                mergedIds{A}(end+1) = adhesionTracks(tipIdx(B)).trackId;
+            end
+        end
+    end
+end
+fprintf('  -> %d filopodia traced; %d merged into longer neighbors\n', nnz(keep&~mergedInto), nnz(mergedInto));
+
+%% PASS B: per-frame outputs (tip/base/shaft adhesions) for accepted filopodia
+posByFrame.tip   = cell(1,nF); posByFrame.base  = cell(1,nF);
+posByFrame.shaft = cell(1,nF); shaftByFrame     = cell(1,nF);
 for t=1:nF
     posByFrame.tip{t}=zeros(0,2); posByFrame.base{t}=zeros(0,2);
     posByFrame.shaft{t}=zeros(0,2); shaftByFrame{t}=zeros(0,2);
 end
-
-nFil = numel(trackDir);
-filTipFrames = cell(1,nFil); filTipLen = cell(1,nFil);
-filTipPos = cell(1,nFil);    filBase   = cell(1,nFil);
-H = size(bodyByFrame{find(~cellfun(@isempty,bodyByFrame),1)},1);
-W = size(bodyByFrame{find(~cellfun(@isempty,bodyByFrame),1)},2);
-maxLen = getfielddef(p,'MaxShaftLen',200);
-
-progressText(0,'Pass B: per-frame projection','Filopodia P4 pass B');
-for f = 1:nFil
-    td = trackDir(f);
-    tr = tipTracks(td.trackIdx);
-    ang = td.ang;
-    nreach = 0;
-    for j = 1:numel(tr.frames)
-        t = tr.frames(j);
-        if isempty(bodyByFrame{t}), continue; end
-        x0 = tr.pos(j,1); y0 = tr.pos(j,2);
-        % shoot ray at fixed angle, find body
-        base=[]; Lb=NaN;
-        for s = 1:1.5:maxLen
-            x=x0+s*cos(ang); y=y0+s*sin(ang);
-            ix=round(x); iy=round(y);
-            if ix<1||ix>W||iy<1||iy>H, break; end
-            if bodyByFrame{t}(iy,ix), base=[x y]; Lb=s; break; end
-        end
-        if isempty(base), continue; end
-        nreach = nreach+1;
-        % shaft adhesions: other adhesions on the ray, nearer body
-        if t <= numel(adhesionInfo), adh = adhesionInfo{t}; else, adh = []; end
-        shIdx = [];
-        if ~isempty(adh)
-            Af=cat(1,adh.pos); dAf=[adh.dist];
-            di=distByFrame{t}(min(max(round(y0),1),H),min(max(round(x0),1),W));
-            u=[cos(ang),sin(ang)]; rel=Af-[x0,y0];
-            proj=rel(:,1)*u(1)+rel(:,2)*u(2);
-            perp=abs(-rel(:,1)*u(2)+rel(:,2)*u(1));
-            onl=(perp<band)&(proj>1)&(proj<Lb)&(dAf(:)<di);
-            shIdx=find(onl)';
-        end
-        filTipFrames{f}(end+1)=t; filTipLen{f}(end+1)=Lb;
-        filTipPos{f}(end+1,:)=[x0,y0]; filBase{f}(end+1,:)=base;
-        posByFrame.tip{t}(end+1,:)=[x0,y0];
-        posByFrame.base{t}(end+1,:)=base;
-        if ~isempty(shIdx)
-            posByFrame.shaft{t}=[posByFrame.shaft{t}; Af(shIdx,:)];
-        end
-        nstep=max(2,round(Lb)); ss=linspace(0,Lb,nstep)';
-        line=[x0+ss*cos(ang), y0+ss*sin(ang)];
-        shaftByFrame{t}=[shaftByFrame{t}; line; nan(1,2)];
-    end
-    trackDir(f).nReach = nreach;
-    trackDir(f).reachFrac = nreach/max(1,numel(tr.frames));
-    progressText(f/nFil,'Pass B: per-frame projection');
-end
-
-%% build filopodia struct (accepted tracks)
 roleByTrack = repmat({'background'},1,nTr);
 filopodia = struct('tipTrackId',{},'frames',{},'tipPos',{},'basePos',{}, ...
-    'L',{},'L_nm',{},'velocity_nmps',{},'lifetime',{},'ang',{});
-for f = 1:nFil
-    td = trackDir(f);
-    if isempty(filTipFrames{f}) || td.reachFrac < reachFrac, continue; end
-    globalIdx = tipIdx(td.trackIdx);
+    'L',{},'L_nm',{},'velocity_nmps',{},'lifetime',{},'ang',{}, ...
+    'shaftPath',{},'shaftMode',{},'mergedTrackIds',{});
+progressText(0,'Pass B: assembling','Filopodia P4 pass B');
+accIdx = find(keep & mergedInto==0);
+for ff = 1:numel(accIdx)
+    f = accIdx(ff);
+    globalIdx = tipIdx(f);
     roleByTrack{globalIdx} = 'tip';
-    L = filTipLen{f}; Lsm = smoothLocal(L,sw);
+    Lf = L{f}; Lsm = smoothLocal(Lf,sw);
     n = numel(filopodia)+1;
     filopodia(n).tipTrackId    = adhesionTracks(globalIdx).trackId;
-    filopodia(n).frames        = filTipFrames{f};
-    filopodia(n).tipPos        = filTipPos{f};
-    filopodia(n).basePos       = filBase{f};
-    filopodia(n).L             = L;
-    filopodia(n).L_nm          = L*pix;
+    filopodia(n).frames        = fr{f};
+    filopodia(n).tipPos        = tipP{f};
+    filopodia(n).basePos       = baseP{f};
+    filopodia(n).L             = Lf;
+    filopodia(n).L_nm          = Lf*pix;
     filopodia(n).velocity_nmps = gradient(Lsm)/dt*pix;
-    filopodia(n).lifetime      = numel(filTipFrames{f});
-    filopodia(n).ang            = td.ang;
+    filopodia(n).lifetime      = numel(fr{f});
+    filopodia(n).ang           = angs(f);
+    filopodia(n).shaftPath     = pth{f};
+    filopodia(n).shaftMode     = mode{f};
+    filopodia(n).mergedTrackIds= mergedIds{f};
+    for j = 1:numel(fr{f})
+        t = fr{f}(j); P = pth{f}{j}; x0 = tipP{f}(j,1); y0 = tipP{f}(j,2);
+        posByFrame.tip{t}(end+1,:)  = [x0 y0];
+        posByFrame.base{t}(end+1,:) = baseP{f}(j,:);
+        shaftByFrame{t} = [shaftByFrame{t}; P; nan(1,2)];
+        if t <= nAdhF && ~isempty(adhesionInfo{t})
+            adh = adhesionInfo{t}; Af = cat(1,adh.pos); dAf = [adh.dist];
+            di = distByFrame{t}(min(max(round(y0),1),H),min(max(round(x0),1),W));
+            [d,sp] = pathDistance(Af,P);
+            onl = (d<band) & (sp>1) & (sp<Lf(j)) & (dAf(:)<di);
+            posByFrame.shaft{t} = [posByFrame.shaft{t}; Af(onl,:)];
+        end
+    end
+    progressText(ff/max(1,numel(accIdx)),'Pass B: assembling');
 end
 
 % tip tracks (u-track format) for TracksDisplay

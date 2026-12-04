@@ -35,3 +35,10 @@ WindowingPackage samples). No re-computation of TFM here.
   then create each process from `getDefaultProcessConstructors` and `.run`.
 
 See FilopodiaForcePackage_DataStructures.md for the on-disk struct fields.
+
+## P4 core (Dec 2026)
+traceFilopodiaShafts.m is the single per-frame tracer used by both the P4
+worker (classifyMovieFilopodia) and the settings preview. Ridge-guided
+geodesic path through the P1 steerable corridor, straight-ray fallback, and
+track-level merging of tips on one shaft. assignTrackDirections.m was removed.
+New filopodia fields: shaftPath, shaftMode, mergedTrackIds (P5 samples along shaftPath).
