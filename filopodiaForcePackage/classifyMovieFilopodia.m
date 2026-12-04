@@ -251,14 +251,29 @@ for ff = 1:numel(accIdx)
         shaftByFrame{t} = [shaftByFrame{t}; P; nan(1,2)];
         if t <= nAdhF && ~isempty(adhesionInfo{t})
             adh = adhesionInfo{t};
+            if ~isstruct(adh) || ~isfield(adh,'pos') || ~isfield(adh,'dist')
+                error('FilopodiaClassification:badAdhesionInfo', ...
+                    'adhesionInfo{%d} is class %s size %s (expected struct array with pos, dist)', ...
+                    t, class(adh), mat2str(size(adh)));
+            end
             % keep only adhesions with a valid 1x2 pos and scalar dist so Af and dAf stay aligned
-            okA = arrayfun(@(a) numel(a.pos)==2 && numel(a.dist)==1, adh);
+            nAdh = numel(adh);
+            okA = false(nAdh,1);
+            for kk = 1:nAdh
+                okA(kk) = numel(adh(kk).pos)==2 && numel(adh(kk).dist)==1;
+            end
             adh = adh(okA);
             if isempty(adh), continue; end
             Af = reshape(double([adh.pos]),2,[])'; dAf = double([adh.dist])';
             di = distByFrame{t}(min(max(round(y0),1),H),min(max(round(x0),1),W));
             [d,sp] = pathDistance(Af,P);
-            onl = (d<band) & (sp>1) & (sp<Lf(j)) & (dAf(:)<di);
+            if ~(isscalar(di) && isequal(size(d),[size(Af,1) 1]) && isequal(size(sp),size(d)) && isequal(size(dAf),size(d)))
+                error('FilopodiaClassification:sizeMismatch', ...
+                    ['shaft adhesion sizes: frame %d filopodium %d: Af %s, d %s, sp %s, dAf %s, di %s, ' ...
+                     'path %s, adhesionInfo struct %s'], t, f, mat2str(size(Af)), mat2str(size(d)), ...
+                    mat2str(size(sp)), mat2str(size(dAf)), mat2str(size(di)), mat2str(size(P)), mat2str(size(adhesionInfo{t})));
+            end
+            onl = (d<band) & (sp>1) & (sp<Lf(j)) & (dAf<di);
             posByFrame.shaft{t} = [posByFrame.shaft{t}; Af(onl,:)];
         end
     end
