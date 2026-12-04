@@ -250,7 +250,12 @@ for ff = 1:numel(accIdx)
         posByFrame.base{t}(end+1,:) = baseP{f}(j,:);
         shaftByFrame{t} = [shaftByFrame{t}; P; nan(1,2)];
         if t <= nAdhF && ~isempty(adhesionInfo{t})
-            adh = adhesionInfo{t}; Af = cat(1,adh.pos); dAf = [adh.dist];
+            adh = adhesionInfo{t};
+            % keep only adhesions with a valid 1x2 pos and scalar dist so Af and dAf stay aligned
+            okA = arrayfun(@(a) numel(a.pos)==2 && numel(a.dist)==1, adh);
+            adh = adh(okA);
+            if isempty(adh), continue; end
+            Af = reshape(double([adh.pos]),2,[])'; dAf = double([adh.dist])';
             di = distByFrame{t}(min(max(round(y0),1),H),min(max(round(x0),1),W));
             [d,sp] = pathDistance(Af,P);
             onl = (d<band) & (sp>1) & (sp<Lf(j)) & (dAf(:)<di);
