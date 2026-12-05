@@ -9,7 +9,8 @@ function filo = classifyFilopodiaPreviewFrame(tipXY, seg, p)
 % seg : struct with bodyMask and (optional) theta, res, shaftMask
 % Returns struct array: tipPos, basePos, path, L, mode, accepted, mergedInto
 % Sangyoon J. Han / 2026
-filo = struct('tipPos',{},'basePos',{},'path',{},'L',{},'mode',{},'accepted',{},'mergedInto',{});
+filo = struct('tipPos',{},'basePos',{},'path',{},'L',{},'mode',{},'accepted',{},'mergedInto',{},'support',{});
+minSup = 0.5; if isfield(p,'MinShaftSupport') && ~isempty(p.MinShaftSupport), minSup = p.MinShaftSupport; end
 if isempty(tipXY) || isempty(seg) || ~isfield(seg,'bodyMask') || isempty(seg.bodyMask), return; end
 th = []; rs = []; sh = [];
 if isfield(seg,'theta'), th = seg.theta; end
@@ -19,6 +20,7 @@ o = traceFilopodiaShafts(tipXY, seg.bodyMask, th, rs, sh, p);
 for i = 1:numel(o)
     filo(i).tipPos = o(i).tipPos; filo(i).basePos = o(i).basePos;
     filo(i).path = o(i).path; filo(i).L = o(i).L; filo(i).mode = o(i).mode;
-    filo(i).accepted = o(i).ok; filo(i).mergedInto = o(i).mergedInto;
+    filo(i).accepted = o(i).ok && ~(o(i).support < minSup);   % NaN support passes
+    filo(i).mergedInto = o(i).mergedInto; filo(i).support = o(i).support;
 end
 end

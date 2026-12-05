@@ -161,6 +161,8 @@ classdef FilopodiaClassificationProcess < DataProcessingProcess
             funParams.BaseSmoothWin   = 7;      % frames; running median of base position
             funParams.BaseJumpTol     = 6;      % px; base deviation from anchor allowed
             funParams.RidgeTrackFrac  = 0.5;    % fraction of ridge frames to keep curved paths
+            funParams.MinShaftSupport = 0.5;    % min fraction of the shaft path on ridge evidence
+            funParams.SupportTol      = 2;      % px; tolerance around the P1 ridge mask
             funParams.MergeTips       = true;   % merge tips lying on a longer shaft
             funParams.MergeDist       = 5;      % px
             funParams.MergeFrac       = 0.5;    % fraction of common frames

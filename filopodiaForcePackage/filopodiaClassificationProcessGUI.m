@@ -90,6 +90,11 @@ ud.cbRidge = uicheckbox(sp,'Text','follow steerable ridge (curved)','Value',logi
     'Tooltip','Trace shafts along the P1 steerable ridge to the body; off = straight rays only');
 ud.cbRidge.Layout.Row=r; ud.cbRidge.Layout.Column=2;
 
+r=r+1; lbl(sp,r,'Min shaft support (0-1)');
+ud.efSupport = uieditfield(sp,'numeric','Value',gf(fp,'MinShaftSupport',0.5),'Limits',[0 1], ...
+    'Tooltip','Min fraction of the shaft path lying on the steerable ridge; rejects connections drawn across background');
+ud.efSupport.Layout.Row=r; ud.efSupport.Layout.Column=2;
+
 r=r+1; lbl(sp,r,'Length penalty');
 ud.efLenPen = uieditfield(sp,'numeric','Value',gf(fp,'LenPenalty',0.6),'Limits',[0 Inf], ...
     'Tooltip','Higher prefers shorter, more radial shafts');
@@ -122,7 +127,7 @@ ud.btnDone.Layout.Row=r; ud.btnDone.Layout.Column=1;
 ud.btnCancel = uibutton(sp,'Text','Cancel','ButtonPushedFcn',@(~,~)delete(fig));
 ud.btnCancel.Layout.Row=r; ud.btnCancel.Layout.Column=2;
 
-right = uipanel(g,'Title','Live preview (colored = traced tip\rightarrowbase; grey = no base found)');
+right = uipanel(g,'Title','Live preview (colored = traced tip\rightarrowbase; grey = no base or low ridge support)');
 rg = uigridlayout(right,[1 1]); rg.Padding=[6 6 6 6];
 ud.ax = uiaxes(rg); title(ud.ax,'Click "Update preview"'); ud.ax.XTick=[]; ud.ax.YTick=[];
 
@@ -136,6 +141,7 @@ ud.efBodyAng.ValueChangedFcn  = @(s,~) doPreview(fig);
 ud.efTipDist.ValueChangedFcn  = @(s,~) doPreview(fig);
 ud.efShaftBand.ValueChangedFcn= @(s,~) doPreview(fig);
 ud.cbRidge.ValueChangedFcn    = @(s,~) doPreview(fig);
+ud.efSupport.ValueChangedFcn  = @(s,~) doPreview(fig);
 ud.cbMerge.ValueChangedFcn    = @(s,~) doPreview(fig);
 ud.efLenPen.ValueChangedFcn   = @(s,~) doPreview(fig);
 fig.UserData = ud;
@@ -190,7 +196,7 @@ for f = 1:numel(filo)
     end
 end
 hold(ud.ax,'off');
-title(ud.ax, sprintf('frame %d   traced=%d   merged=%d (x)   no-base=%d   (live preview)', fr, nAcc, nMrg, nRej));
+title(ud.ax, sprintf('frame %d   traced=%d   merged=%d (x)   rejected=%d   (live preview)', fr, nAcc, nMrg, nRej));
 ud.ax.XTick=[]; ud.ax.YTick=[];
 end
 
@@ -249,7 +255,8 @@ p.ShaftBand      = ud.efShaftBand.Value;
 p.MaxShaftLen    = ud.efMaxShaft.Value;
 p.BodyMaxAngle   = ud.efBodyAng.Value;
 p.MinReachFrac   = ud.efReach.Value;
-p.RidgeGuide     = ud.cbRidge.Value;
+p.MinShaftSupport= ud.efSupport.Value;
+    p.RidgeGuide     = ud.cbRidge.Value;
     p.MergeTips      = ud.cbMerge.Value;
 p.LenPenalty     = ud.efLenPen.Value;
 end

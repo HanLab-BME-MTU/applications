@@ -26,13 +26,13 @@ function out = traceFilopodiaShafts(tipXY, bodyMask, theta, res, shaftMask, p)
 % theta/res/shaftMask may be [] (then only the straight fallback runs).
 % out(i): tipPos, basePos, path (M x 2, tip->base), L (px, arc length),
 %         ang (chord angle, rad), mode ('ridge'|'straight'|'none'), ok,
-%         mergedInto (0 = none)
+%         mergedInto (0 = none), support (fraction of path on ridge evidence)
 % Sangyoon J. Han / 2026
 
 tipXY = double(tipXY);
 n = size(tipXY,1);
 out = repmat(struct('tipPos',[NaN NaN],'basePos',[NaN NaN],'path',[], ...
-    'L',NaN,'ang',NaN,'mode','none','ok',false,'mergedInto',0), n, 1);
+    'L',NaN,'ang',NaN,'mode','none','ok',false,'mergedInto',0,'support',NaN), n, 1);
 for i = 1:n, out(i).tipPos = tipXY(i,:); end
 if n==0 || isempty(bodyMask) || ~any(bodyMask(:)), return; end
 
@@ -116,6 +116,14 @@ for i = 1:n
     out(i).basePos = [X(b,k(b)) Y(b,k(b))];
     out(i).path = [x0 y0; out(i).basePos];
     out(i).L = Lb; out(i).ang = angs(b); out(i).mode = 'straight'; out(i).ok = true;
+end
+
+% ---- ridge support of every traced shaft (fraction of the path on a ridge)
+if ~isempty(shaftMask) && any(shaftMask(:))
+    nearR = imdilate(shaftMask & ~bodyMask, strel('disk',max(0,round(gf(p,'SupportTol',2)))));
+    for i = 1:n
+        if out(i).ok, out(i).support = pathRidgeSupport(out(i).path, nearR); end
+    end
 end
 
 % ---- same-frame merge of tips that sit on a longer tip's shaft

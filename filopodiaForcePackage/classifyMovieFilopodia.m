@@ -54,6 +54,8 @@ nF = movieData.nFrames_;
 bodyByFrame  = cell(1,nF); thetaByFrame = cell(1,nF);
 distByFrame  = cell(1,nF); resByFrame   = cell(1,nF);
 shaftByFrame_ = cell(1,nF);   % P1 shaftMask (ridge binary)
+nearRidgeByFrame = cell(1,nF); % shaftMask dilated by SupportTol (ridge evidence)
+supSE = strel('disk',max(0,round(getfielddef(p,'SupportTol',2))));
 for t = 1:nF
     fn = fullfile(segOutDir,sprintf('filoSeg_frame_%04d.mat',t));
     if exist(fn,'file')~=2, continue; end
@@ -67,6 +69,7 @@ for t = 1:nF
         rv = s.res(~s.bodyMask); thr = median(rv)+1.4826*mad(rv,1);
         shaftByFrame_{t} = s.res > thr & ~s.bodyMask;
     end
+    nearRidgeByFrame{t} = imdilate(shaftByFrame_{t}, supSE);
 end
 
 %% tip eligibility
@@ -109,7 +112,7 @@ for f = 1:nTip
     end
 end
 tr1 = repmat({[]},1,nTip);             % per tip: struct array over its frames
-for f = 1:nTip, tr1{f} = repmat(struct('ok',false,'path',[],'L',NaN,'ang',NaN,'mode','none'), numel(tipTracks(f).frames),1); end
+for f = 1:nTip, tr1{f} = repmat(struct('ok',false,'path',[],'L',NaN,'ang',NaN,'mode','none','support',NaN), numel(tipTracks(f).frames),1); end
 fprintf('Pass A: tracing shafts for %d tip tracks over %d frames...\n', nTip, nF);
 progressText(0,'Pass A: shaft tracing','Filopodia P4 pass A');
 for t = 1:nF
@@ -118,7 +121,7 @@ for t = 1:nF
         for q = 1:size(obs{t},1), xy(q,:) = double(tipTracks(obs{t}(q,1)).pos(obs{t}(q,2),:)); end
         o = traceFilopodiaShafts(xy, bodyByFrame{t}, thetaByFrame{t}, resByFrame{t}, shaftByFrame_{t}, pw);
         for q = 1:size(obs{t},1)
-            tr1{obs{t}(q,1)}(obs{t}(q,2)) = struct('ok',o(q).ok,'path',o(q).path,'L',o(q).L,'ang',o(q).ang,'mode',o(q).mode);
+            tr1{obs{t}(q,1)}(obs{t}(q,2)) = struct('ok',o(q).ok,'path',o(q).path,'L',o(q).L,'ang',o(q).ang,'mode',o(q).mode,'support',NaN);
         end
     end
     progressText(t/nF,'Pass A: shaft tracing');
@@ -169,6 +172,21 @@ for f = 1:nTip
     end
 end
 
+%% ridge support of every final shaft (evidence that a shaft is really there)
+% Fraction of each path lying on the P1 ridge mask. A long connection drawn
+% across dark background has low support whatever its length, so tracks are
+% rejected on this evidence (MinShaftSupport) instead of a tight length cap.
+minSup = getfielddef(p,'MinShaftSupport',0.5);
+for f = 1:nTip
+    for j = 1:numel(tr1{f})
+        if tr1{f}(j).ok
+            t = tipTracks(f).frames(j);
+            tr1{f}(j).support = pathRidgeSupport(tr1{f}(j).path, nearRidgeByFrame{t});
+        end
+    end
+end
+nLowSup = 0;
+
 %% accept tracks (reach fraction), collect per-frame results
 dt  = movieData.timeInterval_; if isempty(dt), dt=1; end
 pix = movieData.pixelSize_;    if isempty(pix), pix=1; end
@@ -181,11 +199,13 @@ H = size(bodyByFrame{find(~cellfun(@isempty,bodyByFrame),1)},1);
 W = size(bodyByFrame{find(~cellfun(@isempty,bodyByFrame),1)},2);
 
 keep = false(1,nTip); fr = cell(1,nTip); L = cell(1,nTip); tipP = cell(1,nTip);
-baseP = cell(1,nTip); pth = cell(1,nTip); mode = cell(1,nTip); angs = nan(1,nTip);
+baseP = cell(1,nTip); pth = cell(1,nTip); mode = cell(1,nTip); angs = nan(1,nTip); supC = cell(1,nTip);
 for f = 1:nTip
     T = tr1{f}; okj = find([T.ok]);
     if isempty(okj) || numel(okj)/numel(T) < reachFrac, continue; end
-    keep(f) = true;
+    sup = [T(okj).support]; sup = sup(isfinite(sup));
+    if ~isempty(sup) && median(sup) < minSup, nLowSup = nLowSup + 1; continue; end
+    keep(f) = true; supC{f} = [T(okj).support];
     fr{f} = tipTracks(f).frames(okj);
     tipP{f} = double(tipTracks(f).pos(okj,:));
     L{f} = [T(okj).L];
@@ -234,7 +254,8 @@ if getfielddef(p,'MergeTips',true)
         end
     end
 end
-fprintf('  -> %d filopodia traced; %d merged into longer neighbors\n', nnz(keep&~mergedInto), nnz(mergedInto));
+fprintf('  -> %d filopodia traced; %d merged into longer neighbors; %d rejected for low ridge support (< %.2f)\n', ...
+    nnz(keep&~mergedInto), nnz(mergedInto), nLowSup, minSup);
 
 %% PASS B: per-frame outputs (tip/base/shaft adhesions) for accepted filopodia
 posByFrame.tip   = cell(1,nF); posByFrame.base  = cell(1,nF);
@@ -246,7 +267,7 @@ end
 roleByTrack = repmat({'background'},1,nTr);
 filopodia = struct('tipTrackId',{},'frames',{},'tipPos',{},'basePos',{}, ...
     'L',{},'L_nm',{},'velocity_nmps',{},'lifetime',{},'ang',{}, ...
-    'shaftPath',{},'shaftMode',{},'mergedTrackIds',{});
+    'shaftPath',{},'shaftMode',{},'mergedTrackIds',{},'shaftSupport',{});
 progressText(0,'Pass B: assembling','Filopodia P4 pass B');
 accIdx = find(keep & mergedInto==0);
 for ff = 1:numel(accIdx)
@@ -267,6 +288,7 @@ for ff = 1:numel(accIdx)
     filopodia(n).shaftPath     = pth{f};
     filopodia(n).shaftMode     = mode{f};
     filopodia(n).mergedTrackIds= mergedIds{f};
+    filopodia(n).shaftSupport  = supC{f};
     for j = 1:numel(fr{f})
         t = fr{f}(j); P = pth{f}{j}; x0 = tipP{f}(j,1); y0 = tipP{f}(j,2);
         posByFrame.tip{t}(end+1,:)  = [x0 y0];
