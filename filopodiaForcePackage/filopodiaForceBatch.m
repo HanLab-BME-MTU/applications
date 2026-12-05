@@ -52,6 +52,21 @@ normAxial_Group     = cell(numConditions,1);
 normTalin_Group     = cell(numConditions,1);
 sN_ref = [];   % common normalized arc-length grid
 
+% cell-edge traction (per-movie scalars) and tip force kinetics (per-filopodium), from P5
+edgeFields = {'magMean','normalMean','tangAbsMean','interiorMagMean','filoZoneMagMean'};
+kinFields  = {'peakForce','amplitude','loadingRate','riseTime_s','holdTime_s','halfWidth_s', ...
+              'decayTime_s','decayRate','riseFrac','holdFrac','decayFrac', ...
+              'lagForcePeakVsLmax_s','xcorrLag_s','xcorrPeak','xcorr0','talinCentroid','talinTipBaseRatio'};
+edgeG = struct(); for q = 1:numel(edgeFields), edgeG.(edgeFields{q}) = cell(numConditions,1); end
+kinG  = struct(); for q = 1:numel(kinFields),  kinG.(kinFields{q})  = cell(numConditions,1); end
+releaseFrac_Group = cell(numConditions,1);   % per movie: fraction of analyzed filopodia with observed release
+riseFrac_Group    = cell(numConditions,1);   % per movie: fraction with observed rise
+nKin_Group        = cell(numConditions,1);   % per movie: # filopodia in kinetics analysis
+ccf_Group     = cell(numConditions,1);       % nLag x nFilo, talin-force cross-correlation
+aligned_Group = cell(numConditions,1);       % nT x nFilo, peak-aligned normalized force
+dtRef = [];                                  % common time step (s) for ccf / aligned traces
+kinMaxLag = 10; alignHalfWin = 30;           % frames
+
 N = zeros(numConditions,1);
 
 for ii = 1:numConditions
@@ -63,6 +78,10 @@ for ii = 1:numConditions
     [curL,curLmax,curLife,curVp,curVr,curPers,curNet] = deal(cell(N(ii),1));
     [curTipF,curTipA,curShaftF,curBaseF,curTipI,curBaseI,curShaftI] = deal(cell(N(ii),1));
     curNF = []; curNA = []; curNT = [];
+    curEdge = struct(); for q = 1:numel(edgeFields), curEdge.(edgeFields{q}) = nan(N(ii),1); end
+    curKin  = struct(); for q = 1:numel(kinFields),  curKin.(kinFields{q})  = cell(N(ii),1); end
+    curRel = nan(N(ii),1); curRise = nan(N(ii),1); curNKin = nan(N(ii),1);
+    curCCF = []; curAl = [];
 
     for k = 1:N(ii)
         curMovie = curMovies{k};
@@ -104,6 +123,51 @@ for ii = 1:numConditions
             curNA = [curNA, np.forceAxial];  %#ok<AGROW>
             curNT = [curNT, np.talin];       %#ok<AGROW>
         end
+
+        % ---- P5 extras: cell-edge traction + tip force kinetics ----
+        iSmp = curMovie.getProcessIndex('FilopodiaSamplingProcess',1,0);
+        if isempty(iSmp), continue; end
+        smpProc = curMovie.getProcess(iSmp);
+        pFile = smpProc.outFilePaths_{1,1};
+        if isempty(pFile)||exist(pFile,'file')~=2
+            pFile = fullfile(smpProc.funParams_.OutputDirectory,'filoSamples.mat');
+        end
+        if exist(pFile,'file')~=2, continue; end
+        pv = who('-file', pFile);
+        if ismember('edgeTraction',pv)
+            Se = load(pFile,'edgeTraction'); et = Se.edgeTraction;
+            if isstruct(et) && isfield(et,'summary')
+                for q = 1:numel(edgeFields), curEdge.(edgeFields{q})(k) = et.summary.(edgeFields{q}); end
+            end
+        else
+            warning('filopodiaForceBatch:noEdge','Movie %d cond %d: no edgeTraction in P5 output (re-run P5).',k,ii);
+        end
+        if ismember('kinetics',pv)
+            Sk = load(pFile,'kinetics'); kin = Sk.kinetics;
+            if isstruct(kin) && ~isempty(kin)
+                for q = 1:numel(kinFields), curKin.(kinFields{q}){k} = [kin.(kinFields{q})]'; end
+                curRel(k)  = mean([kin.releaseObserved]);
+                curRise(k) = mean([kin.riseObserved]);
+                curNKin(k) = numel(kin);
+                if isempty(dtRef), dtRef = kin(1).dt; end
+                lagGrid = (-kinMaxLag:kinMaxLag)'*dtRef;
+                alGrid  = (-alignHalfWin:alignHalfWin)'*dtRef;
+                for m = 1:numel(kin)
+                    cc = kin(m).ccf(:); cl = kin(m).ccfLags_s(:);
+                    okc = isfinite(cc);
+                    col = nan(numel(lagGrid),1);
+                    if nnz(okc) >= 2, col = interp1(cl(okc), cc(okc), lagGrid, 'linear', NaN); end
+                    curCCF = [curCCF, col]; %#ok<AGROW>
+                    af = kin(m).alignedF(:); at = kin(m).alignedT_s(:);
+                    oka = isfinite(af);
+                    col = nan(numel(alGrid),1);
+                    if nnz(oka) >= 2, col = interp1(at(oka), af(oka), alGrid, 'linear', NaN); end
+                    curAl = [curAl, col]; %#ok<AGROW>
+                end
+            else
+                curNKin(k) = 0;
+            end
+        end
     end
 
     count_Group{ii}       = curCount;
@@ -124,6 +188,10 @@ for ii = 1:numConditions
     normForce_Group{ii}   = curNF;
     normAxial_Group{ii}   = curNA;
     normTalin_Group{ii}   = curNT;
+    for q = 1:numel(edgeFields), edgeG.(edgeFields{q}){ii} = curEdge.(edgeFields{q}); end
+    for q = 1:numel(kinFields),  kinG.(kinFields{q}){ii}  = curKin.(kinFields{q});  end
+    releaseFrac_Group{ii} = curRel; riseFrac_Group{ii} = curRise; nKin_Group{ii} = curNKin;
+    ccf_Group{ii} = curCCF; aligned_Group{ii} = curAl;
 end
 disp('Loading done')
 
@@ -199,6 +267,60 @@ compareNormProfile(sN_ref, normAxial_Group, nameList, 'axial traction (Pa, + out
 compareNormProfile(sN_ref, normTalin_Group, nameList, 'talin (a.u.)', ...
     'Normalized shaft talin profile', figPath, dataPath, 'normProfile_talin');
 
+%% ---- helpers for per-cell (per-movie) plots ----
+plotPerCell   = @(G,ylab,ttl,fname) localBoxPerCell(G,nameList,ylab,ttl,figPath,dataPath,fname);
+plotPerCellMd = @(G,ylab,ttl,fname) localBoxPerCell(localCellMedian(G),nameList,ylab,ttl,figPath,dataPath,fname);
+
+%% cell-level versions of the main filopodium metrics (one value per cell = median over its filopodia)
+plotPerCellMd(lifetime_Group,  'Lifetime (s), cell median',          'Filopodia lifetime (per cell)',  'perCell_lifetime');
+plotPerCellMd(L_Group,         'Mean length (nm), cell median',      'Filopodia length (per cell)',    'perCell_length');
+plotPerCellMd(tipForce_Group,  'Tip traction (Pa), cell median',     'Tip traction (per cell)',        'perCell_tipForce');
+plotPerCellMd(baseForce_Group, 'Base traction (Pa), cell median',    'Base traction (per cell)',       'perCell_baseForce');
+
+%% cell-edge (lamellipodial) traction, filopodia + bases excluded  (one value per cell)
+plotPerCell(edgeG.magMean,         'Edge traction (Pa)',                  'Cell-edge traction (filopodia excluded)',   'edge_traction');
+plotPerCell(edgeG.normalMean,      'Edge normal traction (Pa, + inward)', 'Cell-edge inward (normal) traction',        'edge_normalTraction');
+plotPerCell(edgeG.tangAbsMean,     'Edge |tangential| traction (Pa)',     'Cell-edge tangential traction',             'edge_tangTraction');
+plotPerCell(edgeG.interiorMagMean, 'Interior traction (Pa)',              'Cell interior traction',                    'edge_interiorTraction');
+plotPerCell(edgeG.filoZoneMagMean, 'Filopodia-base zone traction (Pa)',   'Edge traction at filopodia bases',          'edge_filoZoneTraction');
+edgeOverInterior = cellfun(@(a,c) a./c, edgeG.magMean, edgeG.interiorMagMean, 'unif', false);
+plotPerCell(edgeOverInterior,      'Edge / interior traction',            'Edge-to-interior traction ratio',           'edge_overInterior');
+
+%% tip force kinetics (filopodia with >= MinKineticsLifetime frames): pooled + per cell
+kinLab = { ...
+    'peakForce',           'Peak tip traction (Pa)',              'Peak tip traction'; ...
+    'amplitude',           'Force amplitude (Pa)',                'Tip traction amplitude (peak - baseline)'; ...
+    'loadingRate',         'Loading rate (Pa/s)',                 'Force build-up rate (10-90%)'; ...
+    'riseTime_s',          'Rise time (s)',                       'Force build-up time (10-90%)'; ...
+    'holdTime_s',          'Hold time (s)',                       'Prolonged loading: time above 80% of peak'; ...
+    'halfWidth_s',         'Half width (s)',                      'Force event half width'; ...
+    'decayTime_s',         'Decay time (s)',                      'Force release time (90-10%)'; ...
+    'decayRate',           'Release rate (Pa/s)',                 'Force release rate (90-10%)'; ...
+    'holdFrac',            'Hold fraction of lifetime',           'Fraction of lifetime under high load'; ...
+    'lagForcePeakVsLmax_s','t(force peak) - t(max length) (s)',   'Force peak relative to maximal length'; ...
+    'xcorrLag_s',          'Talin-force lag (s, + talin leads)',  'Talin vs force cross-correlation lag'; ...
+    'xcorrPeak',           'Peak cross-correlation',              'Talin vs force peak correlation'; ...
+    'xcorr0',              'Zero-lag correlation',                'Talin vs force zero-lag correlation'; ...
+    'talinCentroid',       'Talin centroid (0 tip, 1 base)',      'Talin localization along the shaft'; ...
+    'talinTipBaseRatio',   'Tip / base talin',                    'Talin tip-to-base ratio'};
+for q = 1:size(kinLab,1)
+    G = kinG.(kinLab{q,1});
+    if all(cellfun(@(x) isempty(poolCond(x)), G)), continue; end
+    plotPooled(G,    kinLab{q,2},                   kinLab{q,3},               ['kin_' kinLab{q,1}]);
+    plotPerCellMd(G, [kinLab{q,2} ', cell median'], [kinLab{q,3} ' (per cell)'], ['kin_perCell_' kinLab{q,1}]);
+end
+plotPerCell(releaseFrac_Group, 'Fraction with observed release', 'Filopodia whose force returned to baseline', 'kin_releaseObservedFrac');
+plotPerCell(riseFrac_Group,    'Fraction with observed rise',    'Filopodia whose force build-up was captured', 'kin_riseObservedFrac');
+plotPerCell(nKin_Group,        '# filopodia analyzed per cell',  'Filopodia in kinetics analysis',              'kin_nPerCell');
+
+%% talin-force cross-correlation curve and peak-aligned force trace (condition means)
+if ~isempty(dtRef)
+    compareNormProfile((-kinMaxLag:kinMaxLag)'*dtRef, ccf_Group, nameList, 'talin-force correlation', ...
+        'Talin vs tip traction cross-correlation', figPath, dataPath, 'kin_ccfCurve', 'lag (s), + = talin leads force');
+    compareNormProfile((-alignHalfWin:alignHalfWin)'*dtRef, aligned_Group, nameList, 'normalized tip traction', ...
+        'Peak-aligned tip traction', figPath, dataPath, 'kin_peakAlignedForce', 'time from force peak (s)');
+end
+
 %% save workspace
 save([dataPath filesep 'allData.mat'])
 disp('filopodiaForceBatch done')
@@ -218,6 +340,41 @@ saveAll(h1,figPath,fname);
 writetable(table(CellArray,'RowNames',nameList), [dataPath '/' fname '.csv'],'WriteRowNames',true);
 end
 
+function localBoxPerCell(G, nameList, ylab, ttl, figPath, dataPath, fname)
+% G: cell{numCond} -> Nmovies x 1 numeric (one value per cell)
+CellArray = cellfun(@(x) x(isfinite(x(:))), G, 'unif', false);
+CellArray = cellfun(@(x) x(:), CellArray, 'unif', false);
+if all(cellfun(@isempty,CellArray)), warning('filopodiaForceBatch:noData','No data for %s; skipped.',fname); return; end
+h1 = figure;
+try
+    boxPlotCellArray(CellArray,nameList,1,false,true);
+catch
+    boxPlotCellArray(CellArray,nameList',1,false,true);
+end
+ylabel(ylab); title(ttl);
+saveAll(h1,figPath,fname);
+nMax = max(cellfun(@numel,CellArray));
+M = nan(nMax,numel(CellArray));
+for ii = 1:numel(CellArray), M(1:numel(CellArray{ii}),ii) = CellArray{ii}; end
+T = array2table(M,'VariableNames',matlab.lang.makeUniqueStrings(matlab.lang.makeValidName(nameList(:)')));
+writetable(T, [dataPath '/' fname '.csv']);
+end
+
+function Gm = localCellMedian(G)
+% G: cell{numCond} -> {Nmovies x 1} per-filopodium vectors  ->  cell{numCond} of per-movie medians
+Gm = cell(size(G));
+for ii = 1:numel(G)
+    x = G{ii};
+    if ~iscell(x), Gm{ii} = x(:); continue; end
+    v = nan(numel(x),1);
+    for k = 1:numel(x)
+        y = x{k}; y = y(isfinite(y));
+        if ~isempty(y), v(k) = median(y); end
+    end
+    Gm{ii} = v;
+end
+end
+
 function v = poolCond(x)
 % concatenate per-movie vectors of one condition into a single pooled vector
 if iscell(x)
@@ -229,14 +386,15 @@ end
 end
 
 % =====================================================================
-function compareNormProfile(sN, Gmat, nameList, ylab, ttl, figPath, dataPath, fname)
+function compareNormProfile(sN, Gmat, nameList, ylab, ttl, figPath, dataPath, fname, xlab)
+if nargin < 9, xlab = ''; end
 % Gmat: cell{numCond} -> nNorm x nFilo matrix of normalized profiles
 if isempty(sN), warning('No normalized profiles found; skipping %s.',fname); return; end
 nc = numel(Gmat);
 cmap = lines(nc);
 h1 = figure('Color','w'); hold on;
 legendEntries = {};
-meanTable = sN(:);  varNames = {'normS'};
+meanTable = sN(:);  varNames = {'x'};
 lineH = gobjects(1,nc);   % store the mean-line handle per condition
 for ii = 1:nc
     M = Gmat{ii};
@@ -258,8 +416,12 @@ for ii = 1:nc
                            [matlab.lang.makeValidName(nameList{ii}) '_sem']}]; %#ok<AGROW>
 end
 hold off; box on;
-xlabel('normalized arc length  (0 = tip \rightarrow 1 = base)');
-ylabel(ylab); title(ttl); xlim([0 1]);
+if isempty(xlab)
+    xlabel('normalized arc length  (0 = tip \rightarrow 1 = base)'); xlim([0 1]);
+else
+    xlabel(xlab); xlim([min(sN) max(sN)]);
+end
+ylabel(ylab); title(ttl);
 valid = isgraphics(lineH);
 legend(lineH(valid), legendEntries, 'Location','best');
 saveAll(h1,figPath,fname);

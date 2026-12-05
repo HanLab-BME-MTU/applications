@@ -149,9 +149,20 @@ for f = 1:nFil
     progressText(f/max(1,nFil),'Filopodia sampling');
 end
 
-save(outFile, 'filoSamples', '-v7.3');
 progressText(1,'Filopodia sampling');
 fprintf('Sampling done: %d filopodia sampled (%d frames with traction).\n', nFil, nnz(haveF));
+
+%% cell-edge traction (filopodia excluded) and tip force kinetics
+dt = movieData.timeInterval_; if isempty(dt), dt = 1; end
+edgeTraction = [];
+if getfielddef(p,'DoEdgeTraction',true)
+    edgeTraction = sampleFilopodiaEdgeTraction(movieData, filopodia, forceField, p);
+end
+kinetics = [];
+if getfielddef(p,'DoKinetics',true)
+    kinetics = analyzeFilopodiaForceKinetics(filoSamples, filopodia, dt, p);
+end
+save(outFile, 'filoSamples', 'edgeTraction', 'kinetics', '-v7.3');
 end
 
 % ===================================================================

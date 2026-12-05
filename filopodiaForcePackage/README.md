@@ -42,3 +42,11 @@ worker (classifyMovieFilopodia) and the settings preview. Ridge-guided
 geodesic path through the P1 steerable corridor, straight-ray fallback, and
 track-level merging of tips on one shaft. assignTrackDirections.m was removed.
 New filopodia fields: shaftPath, shaftMode, mergedTrackIds (P5 samples along shaftPath).
+
+## P5 extras (Dec 2026)
+sampleMovieFilopodia now also saves, in filoSamples.mat:
+- edgeTraction (sampleFilopodiaEdgeTraction.m): traction in a band (EdgeBandWidth_nm, default 2000)
+  inside the cell boundary, excluding nodes within EdgeExcludeRadius_nm (1000) of filopodia bases/shafts.
+- kinetics (analyzeFilopodiaForceKinetics.m): per-filopodium tip force build-up / hold / release metrics
+  and talin-force cross-correlation, for filopodia with >= MinKineticsLifetime (15) frames.
+filopodiaForceBatch reads both and writes edge_*, kin_* and perCell_* figures and CSVs.

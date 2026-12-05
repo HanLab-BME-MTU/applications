@@ -74,6 +74,14 @@ classdef FilopodiaSamplingProcess < DataProcessingProcess
             funParams.NormProfileN      = 50;      % # points for length-normalized shaft profile (tip=0 -> base=1)
             funParams.SampleStat        = 'mean';  % 'mean'|'median'|'max'
             funParams.BatchMode         = false;
+            % cell-edge (lamellipodial) traction, filopodia excluded
+            funParams.DoEdgeTraction       = true;
+            funParams.EdgeBandWidth_nm     = 2000;  % band inside the cell boundary
+            funParams.EdgeExcludeRadius_nm = 1000;  % around filopodia bases / shafts
+            % tip force kinetics (build-up / hold / release)
+            funParams.DoKinetics           = true;
+            funParams.MinKineticsLifetime  = 15;    % frames
+            funParams.KineticsMaxLag       = 10;    % frames; talin-force cross-correlation
         end
     end
 end
