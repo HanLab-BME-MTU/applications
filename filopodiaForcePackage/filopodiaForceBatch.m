@@ -67,6 +67,7 @@ aligned_Group = cell(numConditions,1);       % nT x nFilo, peak-aligned normaliz
 dtRef = [];                                  % common time step (s) for ccf / aligned traces
 kinMaxLag = 10; alignHalfWin = 30;           % frames
 
+dtAll = cell(numConditions,1);               % frame interval (s) of every movie
 N = zeros(numConditions,1);
 
 for ii = 1:numConditions
@@ -85,6 +86,8 @@ for ii = 1:numConditions
 
     for k = 1:N(ii)
         curMovie = curMovies{k};
+        dtk = curMovie.timeInterval_; if isempty(dtk), dtk = NaN; end
+        dtAll{ii}(k,1) = dtk; %#ok<SAGROW>
         iProc = curMovie.getProcessIndex('FilopodiaStatisticsProcess',1,0);
         if isempty(iProc), warning('Movie %d in cond %d has no FilopodiaStatisticsProcess.',k,ii); continue; end
         proc = curMovie.getProcess(iProc);
@@ -267,6 +270,17 @@ compareNormProfile(sN_ref, normAxial_Group, nameList, 'axial traction (Pa, + out
 compareNormProfile(sN_ref, normTalin_Group, nameList, 'talin (a.u.)', ...
     'Normalized shaft talin profile', figPath, dataPath, 'normProfile_talin');
 
+%% frame intervals: lifetime and kinetics are only comparable between movies imaged at the same rate
+allDt = cell2mat(dtAll(:)); allDt = allDt(isfinite(allDt));
+if ~isempty(allDt) && max(allDt) > 1.25*min(allDt)
+    warning('filopodiaForceBatch:mixedFrameIntervals', ...
+        'Frame intervals range from %.2f to %.2f s across movies. Lifetime, velocity and kinetics are not directly comparable between them.', ...
+        min(allDt), max(allDt));
+end
+for ii = 1:numConditions
+    fprintf('%s frame intervals (s): %s\n', nameList{ii}, mat2str(round(dtAll{ii}(:)',2)));
+end
+
 %% ---- helpers for per-cell (per-movie) plots ----
 plotPerCell   = @(G,ylab,ttl,fname) localBoxPerCell(G,nameList,ylab,ttl,figPath,dataPath,fname);
 plotPerCellMd = @(G,ylab,ttl,fname) localBoxPerCell(localCellMedian(G),nameList,ylab,ttl,figPath,dataPath,fname);
@@ -311,6 +325,7 @@ for q = 1:size(kinLab,1)
 end
 plotPerCell(releaseFrac_Group, 'Fraction with observed release', 'Filopodia whose force returned to baseline', 'kin_releaseObservedFrac');
 plotPerCell(riseFrac_Group,    'Fraction with observed rise',    'Filopodia whose force build-up was captured', 'kin_riseObservedFrac');
+plotPerCell(dtAll, 'Frame interval (s)', 'Acquisition frame interval per movie', 'frameInterval');
 plotPerCell(nKin_Group,        '# filopodia analyzed per cell',  'Filopodia in kinetics analysis',              'kin_nPerCell');
 
 %% talin-force cross-correlation curve and peak-aligned force trace (condition means)

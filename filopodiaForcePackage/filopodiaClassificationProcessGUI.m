@@ -52,9 +52,9 @@ ci = fp.ChannelIndex; if isempty(ci)||ci<1, ci=1; end
 ud.ddChannel = uidropdown(sp,'Items',shortNames,'ItemsData',1:numel(chanNames),'Value',min(ci,numel(chanNames)));
 ud.ddChannel.Layout.Row=r; ud.ddChannel.Layout.Column=2;
 
-r=r+1; lbl(sp,r,'Min tip lifetime (frames)');
-ud.efLife = uieditfield(sp,'numeric','Value',gf(fp,'MinTipLifetime',5),'Limits',[1 Inf], ...
-    'Tooltip','Tip track must persist at least this many frames');
+r=r+1; lbl(sp,r,'Min tip lifetime (s)');
+ud.efLife = uieditfield(sp,'numeric','Value',gf(fp,'MinTipLifetime_s',22),'Limits',[0 Inf], ...
+    'Tooltip','Tip track must persist at least this long (seconds; at least 3 frames are always required)');
 ud.efLife.Layout.Row=r; ud.efLife.Layout.Column=2;
 
 r=r+1; lbl(sp,r,'Min linear fraction');
@@ -248,7 +248,7 @@ end
 function p = collectParams(ud)
 p = ud.proc.funParams_;
 p.ChannelIndex   = ud.ddChannel.Value;
-p.MinTipLifetime = ud.efLife.Value;
+p.MinTipLifetime_s = ud.efLife.Value;
 p.MinLinearFrac  = ud.efLin.Value;
 p.MinTipDist     = ud.efTipDist.Value;
 p.ShaftBand      = ud.efShaftBand.Value;

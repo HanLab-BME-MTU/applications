@@ -74,7 +74,24 @@ end
 
 %% tip eligibility
 nTr = numel(adhesionTracks);
-minLife   = getfielddef(p,'MinTipLifetime',5);
+% Minimum tip lifetime is set in SECONDS (MinTipLifetime_s) so that movies
+% acquired at different frame intervals are filtered alike; at least 3 frames
+% are always required. Legacy MinTipLifetime (frames) is used only if the
+% seconds value is absent.
+dtLife = movieData.timeInterval_; if isempty(dtLife) || dtLife <= 0, dtLife = 1; end
+minLife_s = getfielddef(p,'MinTipLifetime_s',[]);
+if ~isempty(minLife_s) && minLife_s > 0
+    minLife = max(3, ceil(minLife_s/dtLife));
+    fprintf('Min tip lifetime: %.1f s requested -> %d frames at %.2f s/frame (%.1f s effective).\n', ...
+        minLife_s, minLife, dtLife, minLife*dtLife);
+    if minLife*dtLife > 1.25*minLife_s
+        warning('FilopodiaClassification:lifetimeFloor', ...
+            'Frame interval %.2f s: the 3-frame floor makes the effective minimum lifetime %.1f s (> %.1f s requested).', ...
+            dtLife, minLife*dtLife, minLife_s);
+    end
+else
+    minLife = getfielddef(p,'MinTipLifetime',5);
+end
 linFrac   = getfielddef(p,'MinLinearFrac',0.85);
 minSpread = getfielddef(p,'MinTrajSpread',3);
 minTipDist= getfielddef(p,'MinTipDist',6);

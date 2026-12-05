@@ -2,7 +2,7 @@ function kinetics = analyzeFilopodiaForceKinetics(filoSamples, filopodia, dt, p)
 %ANALYZEFILOPODIAFORCEKINETICS  Force build-up / hold / release kinetics of
 %each filopodium tip. Called at the end of Process 5 (sampleMovieFilopodia).
 %
-% Only filopodia with >= MinKineticsLifetime frames (default 15) are analyzed.
+% Only filopodia lasting >= MinKineticsLifetime_s (default 40 s) are analyzed.
 % The tip traction magnitude F(t) is put on a regular frame grid (gaps filled
 % linearly) and smoothed with a 3-frame mean. With F0 = 10th percentile,
 % Fpeak = max and A = Fpeak - F0:
@@ -22,7 +22,17 @@ function kinetics = analyzeFilopodiaForceKinetics(filoSamples, filopodia, dt, p)
 %   alignedT_s / alignedF : peak-aligned, amplitude-normalized force trace
 % Sangyoon J. Han / 2026
 
-minLife = gfd(p,'MinKineticsLifetime',15);
+% Lifetime threshold in SECONDS (MinKineticsLifetime_s, default 40 s; at least
+% 10 frames), so movies with different frame intervals are filtered alike.
+% Movies sampled slower than KineticsMaxDt_s (default 4 s) are skipped: tip
+% force events are ~15 s wide and cannot be resolved there.
+maxDt = gfd(p,'KineticsMaxDt_s',4);
+minLife_s = gfd(p,'MinKineticsLifetime_s',[]);
+if ~isempty(minLife_s) && minLife_s > 0
+    minLife = max(10, ceil(minLife_s/dt));
+else
+    minLife = gfd(p,'MinKineticsLifetime',15);
+end
 K       = gfd(p,'KineticsMaxLag',10);          % frames
 minOv   = 8;                                    % min overlapping points per lag
 
@@ -34,6 +44,10 @@ flds = {'filoIndex','tipTrackId','nFrames','lifetime_s','dt','baseline','peakFor
 c = [flds; repmat({{}},1,numel(flds))];
 kinetics = struct(c{:});
 
+if dt > maxDt
+    fprintf('Force kinetics: skipped, frame interval %.2f s > KineticsMaxDt_s = %.2f s.\n', dt, maxDt);
+    return;
+end
 for f = 1:numel(filoSamples)
     s = filoSamples(f);
     fr = double(s.frames(:)'); F = double(s.tipForce(:)'); I = double(s.tipTalin(:)');
@@ -132,8 +146,8 @@ for f = 1:numel(filoSamples)
     mt = mean(I(isfinite(I)));
     if isfinite(mb) && mb > 0 && isfinite(mt), kinetics(k).talinTipBaseRatio = mt/mb; end
 end
-fprintf('Force kinetics: %d of %d filopodia with >= %d frames; rise observed in %d, release observed in %d.\n', ...
-    numel(kinetics), numel(filoSamples), minLife, nnz([kinetics.riseObserved]), nnz([kinetics.releaseObserved]));
+fprintf('Force kinetics: %d of %d filopodia with >= %d frames (%.1f s); rise observed in %d, release observed in %d.\n', ...
+    numel(kinetics), numel(filoSamples), minLife, minLife*dt, nnz([kinetics.riseObserved]), nnz([kinetics.releaseObserved]));
 end
 
 % ===================================================================

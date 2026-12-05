@@ -128,7 +128,8 @@ classdef FilopodiaClassificationProcess < DataProcessingProcess
             funParams.SegProcessIndex = [];     % []->find FilopodiaSegmentationProcess
             funParams.DetProcessIndex = [];     % []->find FilopodiaDetectionProcess
             % --- tip eligibility (only WELL-TRACKED adhesions drive geometry) ---
-            funParams.MinTipLifetime  = 5;      % frames
+            funParams.MinTipLifetime  = 5;      % frames (legacy; used only if MinTipLifetime_s is empty)
+            funParams.MinTipLifetime_s = 22;    % seconds; min tip track lifetime (>= 3 frames always)
             funParams.MinLinearFrac   = 0.6;    % lower: allow lateral-sweeping filopodia
             funParams.MinTrajSpread   = 3;      % px; below this = stationary (linearity n/a)
             funParams.MinTipDist      = 6;      % px

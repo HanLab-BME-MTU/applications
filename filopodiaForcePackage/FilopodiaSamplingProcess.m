@@ -80,7 +80,9 @@ classdef FilopodiaSamplingProcess < DataProcessingProcess
             funParams.EdgeExcludeRadius_nm = 1000;  % around filopodia bases / shafts
             % tip force kinetics (build-up / hold / release)
             funParams.DoKinetics           = true;
-            funParams.MinKineticsLifetime  = 15;    % frames
+            funParams.MinKineticsLifetime  = 15;    % frames (legacy; used only if MinKineticsLifetime_s is empty)
+            funParams.MinKineticsLifetime_s = 40;   % seconds (>= 10 frames always)
+            funParams.KineticsMaxDt_s      = 4;     % s; skip kinetics for movies sampled slower than this
             funParams.KineticsMaxLag       = 10;    % frames; talin-force cross-correlation
         end
     end
