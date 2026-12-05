@@ -64,7 +64,7 @@ for t = 1:nF
     if ~any(body(:)), continue; end
     [H,W] = size(body);
     dIn = double(bwdist(~body));                 % depth inside the cell (px)
-    [gy,gx] = gradient(dIn);                     % points inward
+    [gx,gy] = gradient(dIn);                     % [d/dx, d/dy]; points inward
     band = body & dIn <= bandPx;
     edge.bandArea_um2(t) = nnz(band)*(pix/1000)^2;
 

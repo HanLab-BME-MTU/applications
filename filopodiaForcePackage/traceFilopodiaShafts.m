@@ -52,7 +52,7 @@ maxTort  = gf(p,'MaxTortuosity',1.5);
 haveRes  = ~isempty(theta) && ~isempty(res);
 
 dOut = double(bwdist(bodyMask));
-[gy,gx] = gradient(dOut);
+[gx,gy] = gradient(dOut);          % gradient returns [d/dx, d/dy]
 cen = regionprops(bodyMask,'Centroid'); bc = cen(1).Centroid;
 
 Dg = [];
