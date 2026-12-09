@@ -78,6 +78,9 @@ classdef FilopodiaSamplingProcess < DataProcessingProcess
             funParams.DoEdgeTraction       = true;
             funParams.EdgeBandWidth_nm     = 2000;  % band inside the cell boundary
             funParams.EdgeExcludeRadius_nm = 1000;  % around filopodia bases / shafts
+            funParams.EdgeBgDist_nm        = 4000;  % traction QC: background ring, inner distance from the cell
+            funParams.EdgeBgOuter_nm       = 10000; % outer distance
+            funParams.EdgeBgBorderFrac     = 0.12;  % image border fraction never used as background
             % extending / stalled / retracting states (Filopodyan thresholds), edge dynamics
             funParams.DoStates             = true;
             funParams.StateVelThresh_nmps  = 32.5;  % nm/s

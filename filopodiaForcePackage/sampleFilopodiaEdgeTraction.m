@@ -39,10 +39,16 @@ edge = struct('magMean',z,'magMedian',z,'normalMean',z,'tangAbsMean',z, ...
 edge.params = struct('EdgeBandWidth_nm',bandNm,'EdgeExcludeRadius_nm',exclNm, ...
     'bandPx',bandPx,'exclPx',exclPx,'pixelSize_nm',pix);
 edge.gridSpacing_px = NaN;
-% traction QC: background (noise) traction far outside the cell, where no
-% real force is expected. Nodes farther than EdgeBgDist_nm from the cell body
-% and away from all filopodia.
-bgPx = gfd(p,'EdgeBgDist_nm',8000)/pix;
+% traction QC: background (noise) traction just outside the cell, where no
+% real force is expected. Nodes in a ring EdgeBgDist_nm..EdgeBgOuter_nm from
+% the cell body, away from all filopodia. Image corners and borders are NOT
+% used (EdgeBgBorderFrac of the image size is excluded on every side): there
+% the beads are often out of focus and the traction noise is higher, which
+% would overestimate the noise floor that applies near the cell.
+bgPx    = gfd(p,'EdgeBgDist_nm',4000)/pix;
+bgOutPx = gfd(p,'EdgeBgOuter_nm',10000)/pix;
+bgBorder= gfd(p,'EdgeBgBorderFrac',0.12);
+edge.params.EdgeBgOuter_nm = bgOutPx*pix; edge.params.EdgeBgBorderFrac = bgBorder;
 edge.bgMagMean = z; edge.bgMag95 = z; edge.nNodesBg = zeros(1,nF);
 edge.params.EdgeBgDist_nm = bgPx*pix;
 
@@ -111,7 +117,8 @@ for t = 1:nF
     end
     if any(inInterior), edge.interiorMagMean(t) = mean(mag(inInterior)); end
     dOutMap = double(bwdist(body));
-    far = dOutMap(lin) > bgPx;
+    far = dOutMap(lin) > bgPx & dOutMap(lin) <= bgOutPx ...
+        & ix > bgBorder*W & ix < (1-bgBorder)*W & iy > bgBorder*H & iy < (1-bgBorder)*H;
     if ~isempty(E) && any(far)
         jf = find(far);
         Db = hypot(P(jf,1) - E(:,1)', P(jf,2) - E(:,2)');
