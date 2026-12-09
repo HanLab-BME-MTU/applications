@@ -162,7 +162,11 @@ kinetics = [];
 if getfielddef(p,'DoKinetics',true)
     kinetics = analyzeFilopodiaForceKinetics(filoSamples, filopodia, dt, p);
 end
-save(outFile, 'filoSamples', 'edgeTraction', 'kinetics', '-v7.3');
+states = [];
+if getfielddef(p,'DoStates',true)
+    states = analyzeFilopodiaStates(movieData, filoSamples, filopodia, forceField, iChan, p);
+end
+save(outFile, 'filoSamples', 'edgeTraction', 'kinetics', 'states', '-v7.3');
 end
 
 % ===================================================================

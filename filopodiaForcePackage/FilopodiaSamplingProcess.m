@@ -78,6 +78,12 @@ classdef FilopodiaSamplingProcess < DataProcessingProcess
             funParams.DoEdgeTraction       = true;
             funParams.EdgeBandWidth_nm     = 2000;  % band inside the cell boundary
             funParams.EdgeExcludeRadius_nm = 1000;  % around filopodia bases / shafts
+            % extending / stalled / retracting states (Filopodyan thresholds), edge dynamics
+            funParams.DoStates             = true;
+            funParams.StateVelThresh_nmps  = 32.5;  % nm/s
+            funParams.StateSmooth_s        = 10;    % s; rolling mean of tip movement
+            funParams.LocalEdgeRIn_nm      = 1000;  % adjacent-edge annulus around the base
+            funParams.LocalEdgeROut_nm     = 3000;
             % tip force kinetics (build-up / hold / release)
             funParams.DoKinetics           = true;
             funParams.MinKineticsLifetime  = 15;    % frames (legacy; used only if MinKineticsLifetime_s is empty)

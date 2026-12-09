@@ -68,6 +68,12 @@ dtRef = [];                                  % common time step (s) for ccf / al
 kinMaxLag = 10; alignHalfWin = 30;           % frames
 
 dtAll = cell(numConditions,1);               % frame interval (s) of every movie
+% filopodia states (extending / stalled / retracting), from P5 'states'
+stMetrics = {'tipForce','baseForce','localEdgeForce','tipTalinN','baseTalinN','talinCentroid'};
+stFields  = [{'fracExt','fracStall','fracRetr','edgeVelMed','tipTalinN_mean','baseTalinN_mean','basePaPerTalin', ...
+    'r_centroid_tipVel','r_tipTalin_tipVel','r_tipForce_tipVel','r_baseForce_edgeVel','r_baseTalin_baseForce'}, ...
+    strcat(stMetrics,'_ext'), strcat(stMetrics,'_stall'), strcat(stMetrics,'_retr'), strcat('dExtRetr_',stMetrics)];
+stG = struct(); for q = 1:numel(stFields), stG.(stFields{q}) = cell(numConditions,1); end
 N = zeros(numConditions,1);
 
 for ii = 1:numConditions
@@ -83,6 +89,7 @@ for ii = 1:numConditions
     curKin  = struct(); for q = 1:numel(kinFields),  curKin.(kinFields{q})  = cell(N(ii),1); end
     curRel = nan(N(ii),1); curRise = nan(N(ii),1); curNKin = nan(N(ii),1);
     curCCF = []; curAl = [];
+    curSt = struct(); for q = 1:numel(stFields), curSt.(stFields{q}) = cell(N(ii),1); end
 
     for k = 1:N(ii)
         curMovie = curMovies{k};
@@ -145,6 +152,14 @@ for ii = 1:numConditions
         else
             warning('filopodiaForceBatch:noEdge','Movie %d cond %d: no edgeTraction in P5 output (re-run P5).',k,ii);
         end
+        if ismember('states',pv)
+            Ss = load(pFile,'states');
+            if isstruct(Ss.states) && isfield(Ss.states,'filo') && ~isempty(Ss.states.filo)
+                for q = 1:numel(stFields), curSt.(stFields{q}){k} = [Ss.states.filo.(stFields{q})]'; end
+            end
+        else
+            warning('filopodiaForceBatch:noStates','Movie %d cond %d: no states in P5 output (re-run P5).',k,ii);
+        end
         if ismember('kinetics',pv)
             Sk = load(pFile,'kinetics'); kin = Sk.kinetics;
             if isstruct(kin) && ~isempty(kin)
@@ -193,6 +208,7 @@ for ii = 1:numConditions
     normTalin_Group{ii}   = curNT;
     for q = 1:numel(edgeFields), edgeG.(edgeFields{q}){ii} = curEdge.(edgeFields{q}); end
     for q = 1:numel(kinFields),  kinG.(kinFields{q}){ii}  = curKin.(kinFields{q});  end
+    for q = 1:numel(stFields), stG.(stFields{q}){ii} = curSt.(stFields{q}); end
     releaseFrac_Group{ii} = curRel; riseFrac_Group{ii} = curRise; nKin_Group{ii} = curNKin;
     ccf_Group{ii} = curCCF; aligned_Group{ii} = curAl;
 end
@@ -334,6 +350,43 @@ if ~isempty(dtRef)
         'Talin vs tip traction cross-correlation', figPath, dataPath, 'kin_ccfCurve', 'lag (s), + = talin leads force');
     compareNormProfile((-alignHalfWin:alignHalfWin)'*dtRef, aligned_Group, nameList, 'normalized tip traction', ...
         'Peak-aligned tip traction', figPath, dataPath, 'kin_peakAlignedForce', 'time from force peak (s)');
+end
+
+%% filopodia states: all per cell (median over the cell's filopodia)
+stLab = struct('tipForce','Tip traction (Pa)','baseForce','Base traction (Pa)', ...
+    'localEdgeForce','Adjacent edge traction (Pa)','tipTalinN','Tip talin (norm. to cell body)', ...
+    'baseTalinN','Base talin (norm. to cell body)','talinCentroid','Talin centroid (0 tip, 1 base)');
+stName = {'ext','extending'; 'stall','stalled'; 'retr','retracting'};
+hasSt = @(G) ~all(cellfun(@(x) isempty(poolCond(x)), G));
+if hasSt(stG.fracExt)
+    plotPerCellMd(stG.fracExt,   'Fraction of time extending',  'Filopodia: time extending (per cell)',  'state_fracExtending');
+    plotPerCellMd(stG.fracStall, 'Fraction of time stalled',    'Filopodia: time stalled (per cell)',    'state_fracStalled');
+    plotPerCellMd(stG.fracRetr,  'Fraction of time retracting', 'Filopodia: time retracting (per cell)', 'state_fracRetracting');
+    plotPerCellMd(stG.edgeVelMed,'Edge velocity at base (nm/s, + protrusion)', 'Adjacent cell-edge velocity (per cell)', 'state_edgeVelocity');
+    plotPerCellMd(stG.tipTalinN_mean,  stLab.tipTalinN,  'Normalized tip talin (per cell)',  'state_tipTalinNorm');
+    plotPerCellMd(stG.baseTalinN_mean, stLab.baseTalinN, 'Normalized base talin (per cell)', 'state_baseTalinNorm');
+    plotPerCellMd(stG.basePaPerTalin,  'Base traction per unit talin (Pa)', 'Base traction per normalized talin (per cell)', 'state_basePaPerTalin');
+    for q = 1:numel(stMetrics)
+        m = stMetrics{q};
+        for s = 1:3
+            fn = [m '_' stName{s,1}];
+            if ~hasSt(stG.(fn)), continue; end
+            plotPerCellMd(stG.(fn), [stLab.(m) ', ' stName{s,2}], [stLab.(m) ' while ' stName{s,2} ' (per cell)'], ['state_' fn]);
+        end
+        fn = ['dExtRetr_' m];
+        if hasSt(stG.(fn))
+            plotPerCellMd(stG.(fn), ['\Delta ' stLab.(m) ' (extending - retracting)'], ...
+                ['Within-filopodium change, extending vs retracting: ' m], ['state_' fn]);
+        end
+    end
+    rLab = {'r_centroid_tipVel','talin centroid vs tip velocity'; 'r_tipTalin_tipVel','tip talin vs tip velocity'; ...
+        'r_tipForce_tipVel','tip traction vs tip velocity'; 'r_baseForce_edgeVel','base traction vs edge velocity'; ...
+        'r_baseTalin_baseForce','base talin vs base traction'};
+    for q = 1:size(rLab,1)
+        if ~hasSt(stG.(rLab{q,1})), continue; end
+        plotPooled(stG.(rLab{q,1}),    ['r: ' rLab{q,2}], ['Per-filopodium correlation: ' rLab{q,2}], ['state_' rLab{q,1}]);
+        plotPerCellMd(stG.(rLab{q,1}), ['r: ' rLab{q,2} ', cell median'], ['Correlation (per cell): ' rLab{q,2}], ['state_perCell_' rLab{q,1}]);
+    end
 end
 
 %% save workspace
