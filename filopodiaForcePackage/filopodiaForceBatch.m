@@ -368,6 +368,33 @@ for ii = 1:numConditions
     end
 end
 
+%% traction comparisons restricted to cells that pass the QC, background subtracted
+% Only cells with edge/background >= minTractionSNR are used, and the cell's
+% own background traction is subtracted (a first-order correction: the mean
+% traction magnitude of pure noise is not zero). Cells without a background
+% measurement are excluded. Change minTractionSNR here if needed.
+minTractionSNR = 2;
+qcSrc = {localCellMedian(tipForce_Group),   'Tip traction';   localCellMedian(shaftForce_Group), 'Shaft traction'; ...
+         localCellMedian(baseForce_Group),  'Base traction';  edgeG.magMean,                     'Edge traction (filopodia excluded)'; ...
+         edgeG.filoZoneMagMean,             'Filopodia-base zone traction'; edgeG.interiorMagMean, 'Interior traction'};
+qcTag = {'tipForce','shaftForce','baseForce','edge','filoZone','interior'};
+nPass = zeros(numConditions,1); nTot = zeros(numConditions,1);
+for q = 1:size(qcSrc,1)
+    G = cell(numConditions,1);
+    for ii = 1:numConditions
+        v = qcSrc{q,1}{ii}(:); snr = edgeG.snrEdge{ii}(:); bgv = edgeG.bgMagMean{ii}(:);
+        nn = min([numel(v) numel(snr) numel(bgv)]);
+        ok = snr(1:nn) >= minTractionSNR & isfinite(bgv(1:nn));
+        G{ii} = v(ok) - bgv(ok);
+        if q == 1, nPass(ii) = nnz(ok); nTot(ii) = nn; end
+    end
+    plotPerCell(G, [qcSrc{q,2} ' - background (Pa)'], ...
+        sprintf('%s, QC-passed cells (edge/background >= %g)', qcSrc{q,2}, minTractionSNR), ['qcPass_' qcTag{q} '_bgSub']);
+end
+for ii = 1:numConditions
+    fprintf('%-10s: %d of %d cells pass the traction QC (edge/background >= %g).\n', nameList{ii}, nPass(ii), nTot(ii), minTractionSNR);
+end
+
 %% filopodia states: all per cell (median over the cell's filopodia)
 stLab = struct('tipForce','Tip traction (Pa)','baseForce','Base traction (Pa)', ...
     'localEdgeForce','Adjacent edge traction (Pa)','tipTalinN','Tip talin (norm. to cell body)', ...
