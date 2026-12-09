@@ -7,9 +7,9 @@ function classifyMovieFilopodia(movieData)
 %      P4 settings preview calls): steerable-ridge-guided geodesic path from
 %      each tip to the body (follows curved shafts, no edge-normal gate),
 %      scored straight-ray fallback.
-%   2. Temporal consistency: the base of each filopodium is anchored over time
-%      (running median); only consistently ridge-traced tracks keep curved
-%      paths, all other frames are straight shafts toward the anchored base.
+%   2. Persistent base: each filopodium keeps ONE base for its whole life (the
+%      site supported by most frames), which only follows the motion of the
+%      cell edge; curved paths are kept only if they end at that base.
 %   3. Merge: tip tracks lying on a longer filopodium's shaft (several tips
 %      detected on one filopodium) are merged into it and counted as shaft
 %      adhesions.
@@ -144,50 +144,70 @@ for t = 1:nF
     progressText(t/nF,'Pass A: shaft tracing');
 end
 
-%% temporal consistency: anchor each filopodium's base over time
-% Per-frame tracing is independent, so the ridge corridor (which changes with
-% noise every frame) makes the same filopodium flip between a curved and a
-% straight shaft and makes its base jump. A real base sits almost still on
-% the cell edge, so:
-%   1. anchor(t) = running median (BaseSmoothWin frames) of the traced bases;
-%   2. a track is a "ridge track" only if >= RidgeTrackFrac of its frames were
-%      ridge-traced; in a ridge track, ridge paths whose base is within
-%      BaseJumpTol of the anchor are kept as traced;
-%   3. every other frame (straight tracks, outlier bases, failed frames) is
-%      re-cast as a straight shaft from the tip toward the anchor.
-bw     = max(1,round(getfielddef(p,'BaseSmoothWin',7)));
+%% temporal consistency: ONE persistent base per filopodium
+% Per-frame tracing is independent, so the same filopodium can attach to one
+% site of the cell edge in one frame and to another in the next. A real base
+% does not hop, so each track gets a single base that is kept for its whole
+% life:
+%   1. SEED: among the traced frames, the base position supported by the most
+%      frames (within BaseJumpTol) is the filopodium's base; the frame at the
+%      center of that cluster is the seed.
+%   2. PROPAGATE forward and backward in time from the seed: the base at the
+%      next frame is the previous base snapped to the nearest cell-edge pixel
+%      of that frame (search radius 3*BaseJumpTol). The base therefore moves
+%      only as the edge itself moves and can never jump to another site.
+%   3. SHAFT: a ridge-traced (curved) path is kept only in tracks that are
+%      mostly ridge-traced and only if it ends within BaseJumpTol of the
+%      persistent base; every other frame gets a straight shaft tip -> base.
 bTol   = getfielddef(p,'BaseJumpTol',6);
 rFrac  = getfielddef(p,'RidgeTrackFrac',0.5);
 maxLen = getfielddef(p,'MaxShaftLen',200);
 minTipD= getfielddef(p,'MinTipDist',6);
+nRebased = 0;
 for f = 1:nTip
     T = tr1{f}; okj = find([T.ok]); okj = okj(:); n = numel(okj);
-    if n < 3, continue; end
+    if n < 2, continue; end
     B = zeros(n,2);
     for q = 1:n, B(q,:) = double(T(okj(q)).path(end,:)); end
-    Bs = movmedian(B, bw, 1);                         % n x 2 anchors
+    % seed = base with the most traced frames within bTol (ties: closest to the cluster median)
+    D = hypot(B(:,1) - B(:,1)', B(:,2) - B(:,2)');
+    cnt = sum(D <= bTol, 2);
+    cand = find(cnt == max(cnt));
+    med = median(B(D(cand(1),:) <= bTol, :), 1);
+    [~,ii] = min(hypot(B(cand,1)-med(1), B(cand,2)-med(2)));
+    seedQ = cand(ii); jSeed = okj(seedQ);
     ridgeTrack = mean(strcmp({T(okj).mode},'ridge')) >= rFrac;
     nAll = numel(T);
-    qAll = interp1(okj, (1:n)', (1:nAll)', 'nearest', 'extrap');   % nearest ok frame
+    baseJ = nan(nAll,2); baseJ(jSeed,:) = B(seedQ,:);
+    order = [jSeed+1:nAll, jSeed-1:-1:1];
+    for j = order
+        if j > jSeed, prev = baseJ(j-1,:); else, prev = baseJ(j+1,:); end
+        t = tipTracks(f).frames(j);
+        if t<1 || t>nF || isempty(bodyByFrame{t}), baseJ(j,:) = prev; continue; end
+        baseJ(j,:) = snapToEdge(prev, bodyByFrame{t}, 3*bTol);
+    end
     for j = 1:nAll
         t = tipTracks(f).frames(j);
         if t<1 || t>nF || isempty(bodyByFrame{t}), continue; end
-        anchor = Bs(qAll(j),:);
+        bs = baseJ(j,:);
         x0 = double(tipTracks(f).pos(j,1)); y0 = double(tipTracks(f).pos(j,2));
         if T(j).ok
-            dev = hypot(T(j).path(end,1)-anchor(1), T(j).path(end,2)-anchor(2));
-            if ridgeTrack && strcmp(T(j).mode,'ridge') && dev <= bTol, continue; end
+            dev = hypot(T(j).path(end,1)-bs(1), T(j).path(end,2)-bs(2));
+            if dev <= bTol && (j == jSeed || (ridgeTrack && strcmp(T(j).mode,'ridge'))), continue; end
+            if dev > bTol, nRebased = nRebased + 1; end
         end
-        dA = hypot(anchor(1)-x0, anchor(2)-y0);
-        if dA < 1, continue; end
-        a = atan2(anchor(2)-y0, anchor(1)-x0);
-        [bs,Lb] = castRayToBody(x0,y0,a,bodyByFrame{t},maxLen);
-        if isempty(bs) || abs(Lb-dA) > 2*bTol, continue; end      % body is not where the anchor says
-        if ~T(j).ok && Lb < minTipD, continue; end                % do not revive tips at the edge
+        Lb = hypot(bs(1)-x0, bs(2)-y0);
+        [Hb,Wb] = size(bodyByFrame{t});
+        tipIn = bodyByFrame{t}(min(max(round(y0),1),Hb), min(max(round(x0),1),Wb));
+        if tipIn || Lb > maxLen || Lb < 1 || (~T(j).ok && Lb < minTipD)
+            tr1{f}(j).ok = false; tr1{f}(j).path = []; tr1{f}(j).L = NaN; tr1{f}(j).mode = 'none';
+            continue;
+        end
         tr1{f}(j).ok = true; tr1{f}(j).path = [x0 y0; bs];
-        tr1{f}(j).L = Lb; tr1{f}(j).ang = a; tr1{f}(j).mode = 'anchored';
+        tr1{f}(j).L = Lb; tr1{f}(j).ang = atan2(bs(2)-y0, bs(1)-x0); tr1{f}(j).mode = 'anchored';
     end
 end
+fprintf('Persistent base: %d filopodium-frames re-attached to their track''s base.\n', nRebased);
 
 %% ridge support of every final shaft (evidence that a shaft is really there)
 % Fraction of each path lying on the P1 ridge mask. A long connection drawn
@@ -355,6 +375,30 @@ fprintf('Classification done: %d filopodia (of %d tip-eligible tracks).\n', nume
 end
 
 % ===================================================================
+function b = snapToEdge(prev, body, R)
+% nearest cell-edge pixel (body pixel with a non-body 4-neighbor) to prev,
+% searched within R px; returns prev unchanged if no edge is in range.
+b = prev;
+[H,W] = size(body);
+cx = round(prev(1)); cy = round(prev(2)); R = ceil(R);
+rr = max(1,cy-R):min(H,cy+R); cc = max(1,cx-R):min(W,cx+R);
+if isempty(rr) || isempty(cc), return; end
+sub = body(rr,cc);
+er = sub;
+er(2:end,:)   = er(2:end,:)   & sub(1:end-1,:);
+er(1:end-1,:) = er(1:end-1,:) & sub(2:end,:);
+er(:,2:end)   = er(:,2:end)   & sub(:,1:end-1);
+er(:,1:end-1) = er(:,1:end-1) & sub(:,2:end);
+edgeM = sub & ~er;
+% window borders are not edges unless they are image borders... drop them
+edgeM([1 end],:) = edgeM([1 end],:) & false; edgeM(:,[1 end]) = edgeM(:,[1 end]) & false;
+if ~any(edgeM(:)), return; end
+[XX,YY] = meshgrid(cc, rr);
+d = hypot(XX - prev(1), YY - prev(2)); d(~edgeM) = inf;
+[dm,k] = min(d(:));
+if isfinite(dm), b = [XX(k) YY(k)]; end
+end
+
 function v = getfielddef(s,name,default)
 if isfield(s,name)&&~isempty(s.(name)), v=s.(name); else, v=default; end
 end

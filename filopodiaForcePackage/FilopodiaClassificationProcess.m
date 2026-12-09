@@ -159,8 +159,7 @@ classdef FilopodiaClassificationProcess < DataProcessingProcess
             funParams.MaxTortuosity   = 1.5;    % path length / chord limit
             funParams.WAngle          = 0.1;    % soft edge-normal prior (straight fallback)
             funParams.StraightAngleStep = 3;    % deg
-            funParams.BaseSmoothWin   = 7;      % frames; running median of base position
-            funParams.BaseJumpTol     = 6;      % px; base deviation from anchor allowed
+            funParams.BaseJumpTol     = 6;      % px; tolerance around the filopodium's persistent base
             funParams.RidgeTrackFrac  = 0.5;    % fraction of ridge frames to keep curved paths
             funParams.MinShaftSupport = 0.5;    % min fraction of the shaft path on ridge evidence
             funParams.SupportTol      = 2;      % px; tolerance around the P1 ridge mask
