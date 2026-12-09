@@ -82,7 +82,7 @@ classdef FilopodiaDetectionProcess < DetectionProcess
     end
 
     methods (Static)
-        function name = getName(), name = 'Filopodia Detection'; end
+        function name = getName(), name = 'Adhesion (Talin Punctum) Detection'; end
         function h = GUI(), h = @filopodiaDetectionProcessGUI; end
 
         function funParams = getDefaultParams(owner, varargin)
