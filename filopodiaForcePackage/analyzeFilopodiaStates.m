@@ -16,6 +16,7 @@ function states = analyzeFilopodiaStates(movieData, filoSamples, filopodia, forc
 %             at t-w and t+w
 %   localEdgeForce  mean traction (Pa) at force nodes in the edge band within
 %             LocalEdgeRIn_nm..LocalEdgeROut_nm of the base (adjacent edge)
+%   localEdgeTalinN  talin in that same adjacent edge band (normalized)
 %   tipTalinN, baseTalinN  talin normalized per frame: (I - background) /
 %             (mean cell body - background); comparable between cells
 %   talinCentroid  background-subtracted talin centroid along the shaft
@@ -38,7 +39,7 @@ rIn     = gfd(p,'LocalEdgeRIn_nm',1000)/pix;
 rOut    = gfd(p,'LocalEdgeROut_nm',3000)/pix;
 minPerState = 2; minCorr = 8;
 
-metrics = {'tipForce','baseForce','localEdgeForce','tipTalinN','baseTalinN','talinCentroid'};
+metrics = {'tipForce','baseForce','localEdgeForce','tipTalinN','baseTalinN','localEdgeTalinN','talinCentroid'};
 states = struct('filo',[],'params',struct('StateVelThresh_nmps',vThr,'StateSmooth_s',smooth_s, ...
     'smoothFrames',nS,'edgeHalfWindowFrames',w,'dt',dt,'pixelSize_nm',pix), ...
     'bgByFrame',nan(1,nF),'cellMeanByFrame',nan(1,nF));
@@ -60,7 +61,7 @@ for f = 1:nFil
     oX(idx) = bp(:,1); oY(idx) = bp(:,2);
     c = c + n;
 end
-phiPlus = nan(nObs,1); phiMinus = nan(nObs,1); locF = nan(nObs,1);
+phiPlus = nan(nObs,1); phiMinus = nan(nObs,1); locF = nan(nObs,1); locI = nan(nObs,1);
 bg = nan(1,nF); cm = nan(1,nF);
 
 progressText(0,'Filopodia states','Filopodia P5 states');
@@ -79,6 +80,20 @@ for s = 1:nF
     if ~isempty(iM), phiMinus(iM) = phi(sub2ind([H W], clampi(oY(iM),H), clampi(oX(iM),W))); end
 
     i0 = find(oT == s);
+    % talin in the adjacent edge band (same annulus as the local edge traction)
+    rW = ceil(rOut);
+    for q = 1:numel(i0)
+        xb = oX(i0(q)); yb = oY(i0(q));
+        rr = max(1,round(yb)-rW):min(H,round(yb)+rW); cc2 = max(1,round(xb)-rW):min(W,round(xb)+rW);
+        if isempty(rr) || isempty(cc2), continue; end
+        [XX,YY] = meshgrid(cc2, rr);
+        dd = hypot(XX - xb, YY - yb);
+        sub = phi(rr,cc2);
+        mk = sub > 0 & sub <= bandPx & dd >= rIn & dd <= rOut;
+        if nnz(mk) >= 5
+            im = img(rr,cc2); locI(i0(q)) = mean(im(mk));
+        end
+    end
     if ~isempty(i0) && ~isempty(forceField) && numel(forceField) >= s && ~isempty(forceField(s).pos)
         P = double(forceField(s).pos); V = double(forceField(s).vec);
         ok = all(isfinite(P),2) & all(isfinite(V),2);
@@ -103,7 +118,7 @@ states.bgByFrame = bg; states.cellMeanByFrame = cm;
 edgeV = (phiPlus - phiMinus) * pix / (2*w*dt);              % nm/s, + = protrusion
 
 % ---- per filopodium
-flds = [{'tipTrackId','frames','tipVel','baseVel','dLdt','state','edgeVel','localEdgeForce', ...
+flds = [{'tipTrackId','frames','tipVel','baseVel','dLdt','state','edgeVel','localEdgeForce','localEdgeTalinN', ...
     'tipTalinN','baseTalinN','talinCentroid','fracExt','fracStall','fracRetr','edgeVelMed', ...
     'tipTalinN_mean','baseTalinN_mean','basePaPerTalin', ...
     'r_centroid_tipVel','r_tipTalin_tipVel','r_tipForce_tipVel','r_baseForce_edgeVel','r_baseTalin_baseForce'}, ...
@@ -149,13 +164,15 @@ for f = 1:nFil
         end
     end
     V = struct('tipForce',double(sm.tipForce(:)'),'baseForce',double(sm.baseForce(:)'), ...
-        'localEdgeForce',locF(idx)','tipTalinN',tipN,'baseTalinN',baseN,'talinCentroid',cen);
+        'localEdgeForce',locF(idx)','tipTalinN',tipN,'baseTalinN',baseN, ...
+        'localEdgeTalinN',(locI(idx)' - bgj)./den,'talinCentroid',cen);
 
     k = f;
     filo(k).tipTrackId = sm.tipTrackId; filo(k).frames = fr;
     filo(k).tipVel = tvS; filo(k).baseVel = movmean(bv,nS,'omitnan'); filo(k).dLdt = movmean(lv,nS,'omitnan');
     filo(k).state = st; filo(k).edgeVel = edgeV(idx)'; filo(k).localEdgeForce = V.localEdgeForce;
     filo(k).tipTalinN = tipN; filo(k).baseTalinN = baseN; filo(k).talinCentroid = cen;
+    filo(k).localEdgeTalinN = V.localEdgeTalinN;
     nSt = nnz(isfinite(st));
     filo(k).fracExt = fracOf(st==1,nSt); filo(k).fracStall = fracOf(st==0,nSt); filo(k).fracRetr = fracOf(st==-1,nSt);
     filo(k).edgeVelMed = nanmed(filo(k).edgeVel);

@@ -39,6 +39,12 @@ edge = struct('magMean',z,'magMedian',z,'normalMean',z,'tangAbsMean',z, ...
 edge.params = struct('EdgeBandWidth_nm',bandNm,'EdgeExcludeRadius_nm',exclNm, ...
     'bandPx',bandPx,'exclPx',exclPx,'pixelSize_nm',pix);
 edge.gridSpacing_px = NaN;
+% traction QC: background (noise) traction far outside the cell, where no
+% real force is expected. Nodes farther than EdgeBgDist_nm from the cell body
+% and away from all filopodia.
+bgPx = gfd(p,'EdgeBgDist_nm',8000)/pix;
+edge.bgMagMean = z; edge.bgMag95 = z; edge.nNodesBg = zeros(1,nF);
+edge.params.EdgeBgDist_nm = bgPx*pix;
 
 % filopodia points (base + shaft path) per frame, for the exclusion zone
 exPts = cell(1,nF); for t = 1:nF, exPts{t} = zeros(0,2); end
@@ -104,6 +110,19 @@ for t = 1:nF
         edge.tangAbsMean(t) = mean(abs(vt));
     end
     if any(inInterior), edge.interiorMagMean(t) = mean(mag(inInterior)); end
+    dOutMap = double(bwdist(body));
+    far = dOutMap(lin) > bgPx;
+    if ~isempty(E) && any(far)
+        jf = find(far);
+        Db = hypot(P(jf,1) - E(:,1)', P(jf,2) - E(:,2)');
+        far(jf(min(Db,[],2) <= max(2*exclPx, 1))) = false;
+    end
+    edge.nNodesBg(t) = nnz(far);
+    if nnz(far) >= 10
+        mb = sort(mag(far));
+        edge.bgMagMean(t) = mean(mb);
+        edge.bgMag95(t)   = mb(max(1, round(0.95*numel(mb))));
+    end
     if any(fz),         edge.filoZoneMagMean(t) = mean(mag(fz)); end
     progressText(t/nF,'Edge traction');
 end
@@ -117,6 +136,16 @@ edge.summary = struct('magMean',m(edge.magMean),'magMedian',m(edge.magMedian), .
     'normalMean',m(edge.normalMean),'tangAbsMean',m(edge.tangAbsMean), ...
     'interiorMagMean',m(edge.interiorMagMean),'filoZoneMagMean',m(edge.filoZoneMagMean), ...
     'nNodesMean',mean(edge.nNodes),'nFramesUsed',nnz(isfinite(edge.magMean)));
+edge.summary.bgMagMean = m(edge.bgMagMean);
+edge.summary.bgMag95   = m(edge.bgMag95);
+edge.summary.snrEdge   = edge.summary.magMean / edge.summary.bgMagMean;
+edge.summary.snrInterior = edge.summary.interiorMagMean / edge.summary.bgMagMean;
+fprintf('Traction QC: background %.1f Pa (95th pct %.1f Pa), edge/background = %.2f.\n', ...
+    edge.summary.bgMagMean, edge.summary.bgMag95, edge.summary.snrEdge);
+if edge.summary.snrEdge < 2
+    warning('FilopodiaSampling:lowTractionSNR', ...
+        'Edge traction is only %.2f x the background traction; this movie may be too noisy for traction analysis.', edge.summary.snrEdge);
+end
 fprintf('Edge traction: %d frames, mean |T| edge %.1f Pa (interior %.1f, filopodia zone %.1f), %.0f nodes/frame.\n', ...
     edge.summary.nFramesUsed, edge.summary.magMean, edge.summary.interiorMagMean, ...
     edge.summary.filoZoneMagMean, edge.summary.nNodesMean);

@@ -53,7 +53,7 @@ normTalin_Group     = cell(numConditions,1);
 sN_ref = [];   % common normalized arc-length grid
 
 % cell-edge traction (per-movie scalars) and tip force kinetics (per-filopodium), from P5
-edgeFields = {'magMean','normalMean','tangAbsMean','interiorMagMean','filoZoneMagMean'};
+edgeFields = {'magMean','normalMean','tangAbsMean','interiorMagMean','filoZoneMagMean','bgMagMean','bgMag95','snrEdge','snrInterior'};
 kinFields  = {'peakForce','amplitude','loadingRate','riseTime_s','holdTime_s','halfWidth_s', ...
               'decayTime_s','decayRate','riseFrac','holdFrac','decayFrac', ...
               'lagForcePeakVsLmax_s','xcorrLag_s','xcorrPeak','xcorr0','talinCentroid','talinTipBaseRatio'};
@@ -69,7 +69,7 @@ kinMaxLag = 10; alignHalfWin = 30;           % frames
 
 dtAll = cell(numConditions,1);               % frame interval (s) of every movie
 % filopodia states (extending / stalled / retracting), from P5 'states'
-stMetrics = {'tipForce','baseForce','localEdgeForce','tipTalinN','baseTalinN','talinCentroid'};
+stMetrics = {'tipForce','baseForce','localEdgeForce','tipTalinN','baseTalinN','localEdgeTalinN','talinCentroid'};
 stFields  = [{'fracExt','fracStall','fracRetr','edgeVelMed','tipTalinN_mean','baseTalinN_mean','basePaPerTalin', ...
     'r_centroid_tipVel','r_tipTalin_tipVel','r_tipForce_tipVel','r_baseForce_edgeVel','r_baseTalin_baseForce'}, ...
     strcat(stMetrics,'_ext'), strcat(stMetrics,'_stall'), strcat(stMetrics,'_retr'), strcat('dExtRetr_',stMetrics)];
@@ -147,7 +147,9 @@ for ii = 1:numConditions
         if ismember('edgeTraction',pv)
             Se = load(pFile,'edgeTraction'); et = Se.edgeTraction;
             if isstruct(et) && isfield(et,'summary')
-                for q = 1:numel(edgeFields), curEdge.(edgeFields{q})(k) = et.summary.(edgeFields{q}); end
+                for q = 1:numel(edgeFields)
+                    if isfield(et.summary, edgeFields{q}), curEdge.(edgeFields{q})(k) = et.summary.(edgeFields{q}); end
+                end
             end
         else
             warning('filopodiaForceBatch:noEdge','Movie %d cond %d: no edgeTraction in P5 output (re-run P5).',k,ii);
@@ -352,10 +354,24 @@ if ~isempty(dtRef)
         'Peak-aligned tip traction', figPath, dataPath, 'kin_peakAlignedForce', 'time from force peak (s)');
 end
 
+%% traction quality control (one value per cell)
+plotPerCell(edgeG.bgMagMean, 'Background traction (Pa)', 'Traction noise floor: far outside the cell', 'qc_backgroundTraction');
+plotPerCell(edgeG.bgMag95,   'Background traction, 95th pct (Pa)', 'Traction noise floor (95th percentile)', 'qc_backgroundTraction95');
+plotPerCell(edgeG.snrEdge,   'Edge / background traction', 'Traction signal-to-noise at the cell edge', 'qc_snrEdge');
+fprintf('\n===== Traction QC (edge traction / background traction; < 2 is flagged) =====\n');
+for ii = 1:numConditions
+    snr = edgeG.snrEdge{ii}; bgv = edgeG.bgMagMean{ii};
+    for k = 1:numel(snr)
+        flag = ''; if snr(k) < 2, flag = '   <-- LOW'; end
+        if isnan(snr(k)), flag = '   (no background nodes or P5 not re-run)'; end
+        fprintf('%-10s movie %2d: background %6.1f Pa, edge/background %5.2f%s\n', nameList{ii}, k, bgv(k), snr(k), flag);
+    end
+end
+
 %% filopodia states: all per cell (median over the cell's filopodia)
 stLab = struct('tipForce','Tip traction (Pa)','baseForce','Base traction (Pa)', ...
     'localEdgeForce','Adjacent edge traction (Pa)','tipTalinN','Tip talin (norm. to cell body)', ...
-    'baseTalinN','Base talin (norm. to cell body)','talinCentroid','Talin centroid (0 tip, 1 base)');
+    'baseTalinN','Base talin (norm. to cell body)','localEdgeTalinN','Adjacent edge talin (norm. to cell body)','talinCentroid','Talin centroid (0 tip, 1 base)');
 stName = {'ext','extending'; 'stall','stalled'; 'retr','retracting'};
 hasSt = @(G) ~all(cellfun(@(x) isempty(poolCond(x)), G));
 if hasSt(stG.fracExt)
@@ -379,6 +395,8 @@ if hasSt(stG.fracExt)
                 ['Within-filopodium change, extending vs retracting: ' m], ['state_' fn]);
         end
     end
+    % one summary figure: tip / base / adjacent edge x extending / stalled / retracting
+    localStateSummary(stG, nameList, figPath, dataPath);
     rLab = {'r_centroid_tipVel','talin centroid vs tip velocity'; 'r_tipTalin_tipVel','tip talin vs tip velocity'; ...
         'r_tipForce_tipVel','tip traction vs tip velocity'; 'r_baseForce_edgeVel','base traction vs edge velocity'; ...
         'r_baseTalin_baseForce','base talin vs base traction'};
@@ -426,6 +444,49 @@ M = nan(nMax,numel(CellArray));
 for ii = 1:numel(CellArray), M(1:numel(CellArray{ii}),ii) = CellArray{ii}; end
 T = array2table(M,'VariableNames',matlab.lang.makeUniqueStrings(matlab.lang.makeValidName(nameList(:)')));
 writetable(T, [dataPath '/' fname '.csv']);
+end
+
+function localStateSummary(stG, nameList, figPath, dataPath)
+% Traction and talin at the tip, base and adjacent cell edge, split by the
+% filopodium state. Bars = mean of per-cell medians, error bars = SEM over
+% cells, dots = individual cells.
+locF = {'tipForce','baseForce','localEdgeForce'}; locT = {'tipTalinN','baseTalinN','localEdgeTalinN'};
+stSuf = {'_ext','_stall','_retr'}; locName = {'Tip','Base','Adjacent edge'};
+nc = numel(nameList);
+h1 = figure('Color','w','Position',[50 50 330*nc 640]);
+rows = {locF,'Traction (Pa)'; locT,'Talin (norm. to cell body)'};
+Tn = {}; Tv = [];
+for r = 1:2
+    for ii = 1:nc
+        ax = subplot(2,nc,(r-1)*nc+ii); hold(ax,'on');
+        M = nan(3,3); E = nan(3,3); C = cell(3,3);
+        for a = 1:3
+            for s = 1:3
+                G = localCellMedian(stG.([rows{r,1}{a} stSuf{s}]));
+                v = G{ii}; v = v(isfinite(v));
+                C{a,s} = v;
+                if ~isempty(v), M(a,s) = mean(v); E(a,s) = std(v)/sqrt(numel(v)); end
+                Tn{end+1,1} = sprintf('%s|%s|%s', nameList{ii}, rows{r,1}{a}, stSuf{s}(2:end)); %#ok<AGROW>
+                Tv(end+1,:) = [M(a,s) E(a,s) numel(v)]; %#ok<AGROW>
+            end
+        end
+        hb = bar(ax, M);
+        for s = 1:3
+            xs = hb(s).XEndPoints;
+            errorbar(ax, xs, M(:,s), E(:,s), 'k', 'LineStyle','none');
+            for a = 1:3
+                plot(ax, xs(a)*ones(size(C{a,s})), C{a,s}, 'k.', 'MarkerSize', 8);
+            end
+        end
+        set(ax,'XTick',1:3,'XTickLabel',locName); ylabel(ax, rows{r,2});
+        title(ax, nameList{ii}, 'Interpreter','none');
+        if r == 1 && ii == 1, legend(hb, {'extending','stalled','retracting'}, 'Location','best'); end
+        hold(ax,'off');
+    end
+end
+saveAll(h1, figPath, 'state_summary_tipBaseEdge');
+T = table(Tn, Tv(:,1), Tv(:,2), Tv(:,3), 'VariableNames', {'condition_location_state','meanOfCellMedians','sem','nCells'});
+writetable(T, [dataPath '/state_summary_tipBaseEdge.csv']);
 end
 
 function Gm = localCellMedian(G)
