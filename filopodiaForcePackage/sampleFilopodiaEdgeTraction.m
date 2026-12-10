@@ -49,7 +49,7 @@ bgPx    = gfd(p,'EdgeBgDist_nm',4000)/pix;
 bgOutPx = gfd(p,'EdgeBgOuter_nm',10000)/pix;
 bgBorder= gfd(p,'EdgeBgBorderFrac',0.12);
 edge.params.EdgeBgOuter_nm = bgOutPx*pix; edge.params.EdgeBgBorderFrac = bgBorder;
-edge.bgMagMean = z; edge.bgMag95 = z; edge.nNodesBg = zeros(1,nF);
+edge.bgMagMean = z; edge.bgMag95 = z; edge.nNodesBg = zeros(1,nF); edge.cellMag95 = z;
 edge.params.EdgeBgDist_nm = bgPx*pix;
 
 % filopodia points (base + shaft path) per frame, for the exclusion zone
@@ -117,8 +117,22 @@ for t = 1:nF
     end
     if any(inInterior), edge.interiorMagMean(t) = mean(mag(inInterior)); end
     dOutMap = double(bwdist(body));
-    far = dOutMap(lin) > bgPx & dOutMap(lin) <= bgOutPx ...
-        & ix > bgBorder*W & ix < (1-bgBorder)*W & iy > bgBorder*H & iy < (1-bgBorder)*H;
+    % borders: of the IMAGE and of the FORCE FIELD itself (the traction
+    % solution has artifacts along the outline of its grid, which is usually
+    % smaller than the image)
+    gx0 = min(P(:,1)); gx1 = max(P(:,1)); gy0 = min(P(:,2)); gy1 = max(P(:,2));
+    mgx = bgBorder*(gx1-gx0); mgy = bgBorder*(gy1-gy0);
+    notBorder = ix > bgBorder*W & ix < (1-bgBorder)*W & iy > bgBorder*H & iy < (1-bgBorder)*H ...
+        & P(:,1) > gx0+mgx & P(:,1) < gx1-mgx & P(:,2) > gy0+mgy & P(:,2) < gy1-mgy;
+    far = dOutMap(lin) > bgPx & dOutMap(lin) <= bgOutPx & notBorder;
+    % peak traction of the cell: 95th percentile over all nodes on the cell,
+    % force-field border excluded. Forces are localized (protrusions), so the
+    % mean over the whole edge underestimates the signal.
+    inCell = body(lin) & P(:,1) > gx0+mgx & P(:,1) < gx1-mgx & P(:,2) > gy0+mgy & P(:,2) < gy1-mgy;
+    if nnz(inCell) >= 10
+        mc = sort(mag(inCell));
+        edge.cellMag95(t) = mc(max(1, round(0.95*numel(mc))));
+    end
     if ~isempty(E) && any(far)
         jf = find(far);
         Db = hypot(P(jf,1) - E(:,1)', P(jf,2) - E(:,2)');
@@ -147,11 +161,15 @@ edge.summary.bgMagMean = m(edge.bgMagMean);
 edge.summary.bgMag95   = m(edge.bgMag95);
 edge.summary.snrEdge   = edge.summary.magMean / edge.summary.bgMagMean;
 edge.summary.snrInterior = edge.summary.interiorMagMean / edge.summary.bgMagMean;
+edge.summary.cellMag95 = m(edge.cellMag95);
+edge.summary.snrPeak   = edge.summary.cellMag95 / edge.summary.bgMag95;   % peak signal / peak noise
+fprintf('Traction QC: cell 95th pct %.1f Pa vs background 95th pct %.1f Pa, peak ratio = %.2f.\n', ...
+    edge.summary.cellMag95, edge.summary.bgMag95, edge.summary.snrPeak);
 fprintf('Traction QC: background %.1f Pa (95th pct %.1f Pa), edge/background = %.2f.\n', ...
     edge.summary.bgMagMean, edge.summary.bgMag95, edge.summary.snrEdge);
-if edge.summary.snrEdge < 2
+if edge.summary.snrPeak < 2
     warning('FilopodiaSampling:lowTractionSNR', ...
-        'Edge traction is only %.2f x the background traction; this movie may be too noisy for traction analysis.', edge.summary.snrEdge);
+        'Peak cell traction is only %.2f x the peak background traction; this movie may be too noisy for traction analysis.', edge.summary.snrPeak);
 end
 fprintf('Edge traction: %d frames, mean |T| edge %.1f Pa (interior %.1f, filopodia zone %.1f), %.0f nodes/frame.\n', ...
     edge.summary.nFramesUsed, edge.summary.magMean, edge.summary.interiorMagMean, ...

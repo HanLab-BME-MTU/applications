@@ -53,7 +53,7 @@ normTalin_Group     = cell(numConditions,1);
 sN_ref = [];   % common normalized arc-length grid
 
 % cell-edge traction (per-movie scalars) and tip force kinetics (per-filopodium), from P5
-edgeFields = {'magMean','normalMean','tangAbsMean','interiorMagMean','filoZoneMagMean','bgMagMean','bgMag95','snrEdge','snrInterior'};
+edgeFields = {'magMean','normalMean','tangAbsMean','interiorMagMean','filoZoneMagMean','bgMagMean','bgMag95','snrEdge','snrInterior','cellMag95','snrPeak'};
 kinFields  = {'peakForce','amplitude','loadingRate','riseTime_s','holdTime_s','halfWidth_s', ...
               'decayTime_s','decayRate','riseFrac','holdFrac','decayFrac', ...
               'lagForcePeakVsLmax_s','xcorrLag_s','xcorrPeak','xcorr0','talinCentroid','talinTipBaseRatio'};
@@ -358,18 +358,21 @@ end
 plotPerCell(edgeG.bgMagMean, 'Background traction (Pa)', 'Traction noise floor: far outside the cell', 'qc_backgroundTraction');
 plotPerCell(edgeG.bgMag95,   'Background traction, 95th pct (Pa)', 'Traction noise floor (95th percentile)', 'qc_backgroundTraction95');
 plotPerCell(edgeG.snrEdge,   'Edge / background traction', 'Traction signal-to-noise at the cell edge', 'qc_snrEdge');
-fprintf('\n===== Traction QC (edge traction / background traction; < 2 is flagged) =====\n');
+plotPerCell(edgeG.snrPeak,   'Cell 95th pct / background 95th pct', 'Traction signal-to-noise (peak)', 'qc_snrPeak');
+fprintf('\n===== Traction QC (peak = cell 95th pct / background 95th pct; < 2 is flagged) =====\n');
 for ii = 1:numConditions
-    snr = edgeG.snrEdge{ii}; bgv = edgeG.bgMagMean{ii};
+    snr = edgeG.snrPeak{ii}; sme = edgeG.snrEdge{ii}; bgv = edgeG.bgMagMean{ii};
     for k = 1:numel(snr)
         flag = ''; if snr(k) < 2, flag = '   <-- LOW'; end
         if isnan(snr(k)), flag = '   (no background nodes or P5 not re-run)'; end
-        fprintf('%-10s movie %2d: background %6.1f Pa, edge/background %5.2f%s\n', nameList{ii}, k, bgv(k), snr(k), flag);
+        fprintf('%-10s movie %2d: background mean %6.1f Pa, peak ratio %5.2f, edge-mean ratio %5.2f%s\n', ...
+            nameList{ii}, k, bgv(k), snr(k), sme(k), flag);
     end
 end
 
 %% traction comparisons restricted to cells that pass the QC, background subtracted
-% Only cells with edge/background >= minTractionSNR are used, and the cell's
+% Only cells with peak ratio (cell 95th pct / background 95th pct) >=
+% minTractionSNR are used, and the cell's
 % own background traction is subtracted (a first-order correction: the mean
 % traction magnitude of pure noise is not zero). Cells without a background
 % measurement are excluded. Change minTractionSNR here if needed.
@@ -382,17 +385,17 @@ nPass = zeros(numConditions,1); nTot = zeros(numConditions,1);
 for q = 1:size(qcSrc,1)
     G = cell(numConditions,1);
     for ii = 1:numConditions
-        v = qcSrc{q,1}{ii}(:); snr = edgeG.snrEdge{ii}(:); bgv = edgeG.bgMagMean{ii}(:);
+        v = qcSrc{q,1}{ii}(:); snr = edgeG.snrPeak{ii}(:); bgv = edgeG.bgMagMean{ii}(:);
         nn = min([numel(v) numel(snr) numel(bgv)]);
         ok = snr(1:nn) >= minTractionSNR & isfinite(bgv(1:nn));
         G{ii} = v(ok) - bgv(ok);
         if q == 1, nPass(ii) = nnz(ok); nTot(ii) = nn; end
     end
     plotPerCell(G, [qcSrc{q,2} ' - background (Pa)'], ...
-        sprintf('%s, QC-passed cells (edge/background >= %g)', qcSrc{q,2}, minTractionSNR), ['qcPass_' qcTag{q} '_bgSub']);
+        sprintf('%s, QC-passed cells (peak ratio >= %g)', qcSrc{q,2}, minTractionSNR), ['qcPass_' qcTag{q} '_bgSub']);
 end
 for ii = 1:numConditions
-    fprintf('%-10s: %d of %d cells pass the traction QC (edge/background >= %g).\n', nameList{ii}, nPass(ii), nTot(ii), minTractionSNR);
+    fprintf('%-10s: %d of %d cells pass the traction QC (peak ratio >= %g).\n', nameList{ii}, nPass(ii), nTot(ii), minTractionSNR);
 end
 
 %% filopodia states: all per cell (median over the cell's filopodia)
