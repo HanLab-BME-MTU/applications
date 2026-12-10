@@ -52,13 +52,13 @@ ci = fp.ChannelIndex; if isempty(ci)||ci<1, ci=1; end
 ud.ddChannel = uidropdown(sp,'Items',shortNames,'ItemsData',1:numel(chanNames),'Value',min(ci,numel(chanNames)));
 ud.ddChannel.Layout.Row=r; ud.ddChannel.Layout.Column=2;
 
-r=r+1; lbl(sp,r,'Min tip lifetime (frames)');
-ud.efLife = uieditfield(sp,'numeric','Value',gf(fp,'MinTipLifetime',5),'Limits',[1 Inf], ...
-    'Tooltip','Tip track must persist at least this many frames');
+r=r+1; lbl(sp,r,'Min tip lifetime (s)');
+ud.efLife = uieditfield(sp,'numeric','Value',gf(fp,'MinTipLifetime_s',22),'Limits',[0 Inf], ...
+    'Tooltip','Tip track must persist at least this long (seconds; at least 3 frames are always required)');
 ud.efLife.Layout.Row=r; ud.efLife.Layout.Column=2;
 
 r=r+1; lbl(sp,r,'Min linear fraction');
-ud.efLin = uieditfield(sp,'numeric','Value',gf(fp,'MinLinearFrac',0.85),'Limits',[0 1], ...
+ud.efLin = uieditfield(sp,'numeric','Value',gf(fp,'MinLinearFrac',0.6),'Limits',[0 1], ...
     'Tooltip','Fraction of trajectory variance on principal axis to count as linear');
 ud.efLin.Layout.Row=r; ud.efLin.Layout.Column=2;
 
@@ -72,11 +72,11 @@ ud.efShaftBand = uieditfield(sp,'numeric','Value',gf(fp,'ShaftBand',4),'Limits',
 ud.efShaftBand.Layout.Row=r; ud.efShaftBand.Layout.Column=2;
 
 r=r+1; lbl(sp,r,'Max shaft len (px)');
-ud.efMaxShaft = uieditfield(sp,'numeric','Value',gf(fp,'MaxShaftLen',160),'Limits',[0 Inf]);
+ud.efMaxShaft = uieditfield(sp,'numeric','Value',gf(fp,'MaxShaftLen',200),'Limits',[0 Inf]);
 ud.efMaxShaft.Layout.Row=r; ud.efMaxShaft.Layout.Column=2;
 
 r=r+1; lbl(sp,r,'Body max angle (deg)');
-ud.efBodyAng = uieditfield(sp,'numeric','Value',gf(fp,'BodyMaxAngle',75),'Limits',[0 180], ...
+ud.efBodyAng = uieditfield(sp,'numeric','Value',gf(fp,'BodyMaxAngle',150),'Limits',[0 180], ...
     'Tooltip','Shaft must point within this angle of body-ward');
 ud.efBodyAng.Layout.Row=r; ud.efBodyAng.Layout.Column=2;
 
@@ -85,14 +85,25 @@ ud.efReach = uieditfield(sp,'numeric','Value',gf(fp,'MinReachFrac',0.5),'Limits'
     'Tooltip','Accept tip track if it acts as a tip in >= this fraction of frames');
 ud.efReach.Layout.Row=r; ud.efReach.Layout.Column=2;
 
-r=r+1; lbl(sp,r,'Min base separation (px)');
-ud.efBaseSep = uieditfield(sp,'numeric','Value',gf(fp,'MinBaseSep',8),'Limits',[0 Inf]);
-ud.efBaseSep.Layout.Row=r; ud.efBaseSep.Layout.Column=2;
+r=r+1; lbl(sp,r,'Ridge-guided shafts');
+ud.cbRidge = uicheckbox(sp,'Text','follow steerable ridge (curved)','Value',logical(gf(fp,'RidgeGuide',true)), ...
+    'Tooltip','Trace shafts along the P1 steerable ridge to the body; off = straight rays only');
+ud.cbRidge.Layout.Row=r; ud.cbRidge.Layout.Column=2;
+
+r=r+1; lbl(sp,r,'Min shaft support (0-1)');
+ud.efSupport = uieditfield(sp,'numeric','Value',gf(fp,'MinShaftSupport',0.5),'Limits',[0 1], ...
+    'Tooltip','Min fraction of the shaft path lying on the steerable ridge; rejects connections drawn across background');
+ud.efSupport.Layout.Row=r; ud.efSupport.Layout.Column=2;
 
 r=r+1; lbl(sp,r,'Length penalty');
 ud.efLenPen = uieditfield(sp,'numeric','Value',gf(fp,'LenPenalty',0.6),'Limits',[0 Inf], ...
     'Tooltip','Higher prefers shorter, more radial shafts');
 ud.efLenPen.Layout.Row=r; ud.efLenPen.Layout.Column=2;
+
+r=r+1; lbl(sp,r,'Merge tips on one shaft');
+ud.cbMerge = uicheckbox(sp,'Text','merge tracks lying on a longer shaft','Value',logical(gf(fp,'MergeTips',true)), ...
+    'Tooltip','Several tips detected on one filopodium become one (preview: same frame; batch: over time)');
+ud.cbMerge.Layout.Row=r; ud.cbMerge.Layout.Column=2;
 
 r=r+1; lbl(sp,r,'Display brightness');
 ud.slBright = uislider(sp,'Limits',[0.05 1],'Value',1);
@@ -116,7 +127,7 @@ ud.btnDone.Layout.Row=r; ud.btnDone.Layout.Column=1;
 ud.btnCancel = uibutton(sp,'Text','Cancel','ButtonPushedFcn',@(~,~)delete(fig));
 ud.btnCancel.Layout.Row=r; ud.btnCancel.Layout.Column=2;
 
-right = uipanel(g,'Title','Live preview (colored = traced tip\rightarrowbase; grey = no base found)');
+right = uipanel(g,'Title','Live preview (colored = traced tip\rightarrowbase; grey = no base or low ridge support)');
 rg = uigridlayout(right,[1 1]); rg.Padding=[6 6 6 6];
 ud.ax = uiaxes(rg); title(ud.ax,'Click "Update preview"'); ud.ax.XTick=[]; ud.ax.YTick=[];
 
@@ -129,6 +140,10 @@ ud.efMaxShaft.ValueChangedFcn = @(s,~) doPreview(fig);
 ud.efBodyAng.ValueChangedFcn  = @(s,~) doPreview(fig);
 ud.efTipDist.ValueChangedFcn  = @(s,~) doPreview(fig);
 ud.efShaftBand.ValueChangedFcn= @(s,~) doPreview(fig);
+ud.cbRidge.ValueChangedFcn    = @(s,~) doPreview(fig);
+ud.efSupport.ValueChangedFcn  = @(s,~) doPreview(fig);
+ud.cbMerge.ValueChangedFcn    = @(s,~) doPreview(fig);
+ud.efLenPen.ValueChangedFcn   = @(s,~) doPreview(fig);
 fig.UserData = ud;
 
 doPreview(fig);
@@ -148,7 +163,7 @@ mn=min(img(:)); mx=max(img(:)); b=1; try, b=ud.slBright.Value; catch, end
 if mx>mn, hi=mn+b*(mx-mn); if hi<=mn, hi=mn+1e-6; end, ud.ax.CLim=[mn hi]; end
 
 % body outline for this frame
-bodyMask = loadBodyMask(ud.MD, fr, iChan);
+seg = loadSegFrame(ud.MD, fr, iChan); bodyMask = seg.bodyMask;
 if ~isempty(bodyMask)&&any(bodyMask(:))
     B=bwboundaries(bodyMask); for k=1:numel(B), plot(ud.ax,B{k}(:,2),B{k}(:,1),'c-','LineWidth',0.8); end
 end
@@ -162,23 +177,26 @@ if isempty(tipXY)
     ud.ax.XTick=[]; ud.ax.YTick=[]; return;
 end
 
-filo = classifyFilopodiaPreviewFrame(tipXY, bodyMask, p);
-cmap = lines(7); nAcc=0; nRej=0;
+filo = classifyFilopodiaPreviewFrame(tipXY, seg, p);
+cmap = lines(7); nAcc=0; nRej=0; nMrg=0;
 for f = 1:numel(filo)
     tp = filo(f).tipPos;
-    if filo(f).accepted
+    if filo(f).accepted && filo(f).mergedInto == 0
         nAcc = nAcc + 1; c = cmap(mod(f-1,7)+1,:);
-        bp = filo(f).basePos;
-        plot(ud.ax,[bp(1) tp(1)],[bp(2) tp(2)],'-','Color',c,'LineWidth',1.5);
+        bp = filo(f).basePos; P = filo(f).path;
+        plot(ud.ax,P(:,1),P(:,2),'-','Color',c,'LineWidth',1.5);
         plot(ud.ax,tp(1),tp(2),'.','Color',c,'MarkerSize',12);
         plot(ud.ax,bp(1),bp(2),'o','Color',c,'MarkerSize',4,'LineWidth',1);
+    elseif filo(f).accepted
+        nMrg = nMrg + 1;
+        plot(ud.ax,tp(1),tp(2),'x','Color',[1 1 1],'MarkerSize',6,'LineWidth',1);
     else
         nRej = nRej + 1;
         plot(ud.ax,tp(1),tp(2),'.','Color',[0.6 0.6 0.6],'MarkerSize',9);
     end
 end
 hold(ud.ax,'off');
-title(ud.ax, sprintf('frame %d   traced=%d   no-base=%d   (live preview)', fr, nAcc, nRej));
+title(ud.ax, sprintf('frame %d   traced=%d   merged=%d (x)   rejected=%d   (live preview)', fr, nAcc, nMrg, nRej));
 ud.ax.XTick=[]; ud.ax.YTick=[];
 end
 
@@ -205,16 +223,23 @@ end
 end
 
 % ===================================================================
-function bodyMask = loadBodyMask(MD, fr, iChan)
-bodyMask = [];
+function seg = loadSegFrame(MD, fr, iChan)
+% P1 output for this frame (bodyMask, theta, res, shaftMask); if P1 has not
+% been run for the frame, segment the body on the fly (straight rays only).
+seg = struct('bodyMask',[],'theta',[],'res',[],'shaftMask',[]);
 try
     ip = MD.getProcessIndex('FilopodiaSegmentationProcess',1,0);
     if isempty(ip), return; end
     pr = MD.processes_{ip};
     fn = fullfile(pr.funParams_.OutputDirectory, sprintf('filoSeg_frame_%04d.mat', fr));
-    if exist(fn,'file')==2, S=load(fn,'bodyMask'); bodyMask=S.bodyMask; return; end
+    if exist(fn,'file')==2
+        vars = who('-file',fn);
+        S = load(fn, vars{ismember(vars,{'bodyMask','theta','res','shaftMask'})});
+        for nm = fieldnames(S)', seg.(nm{1}) = S.(nm{1}); end
+        return;
+    end
     img = double(MD.channels_(iChan).loadImage(fr));
-    bodyMask = segmentFilopodiaBody(img, pr.funParams_);
+    seg.bodyMask = segmentFilopodiaBody(img, pr.funParams_);
 catch
 end
 end
@@ -223,14 +248,16 @@ end
 function p = collectParams(ud)
 p = ud.proc.funParams_;
 p.ChannelIndex   = ud.ddChannel.Value;
-p.MinTipLifetime = ud.efLife.Value;
+p.MinTipLifetime_s = ud.efLife.Value;
 p.MinLinearFrac  = ud.efLin.Value;
 p.MinTipDist     = ud.efTipDist.Value;
 p.ShaftBand      = ud.efShaftBand.Value;
 p.MaxShaftLen    = ud.efMaxShaft.Value;
 p.BodyMaxAngle   = ud.efBodyAng.Value;
 p.MinReachFrac   = ud.efReach.Value;
-p.MinBaseSep     = ud.efBaseSep.Value;
+p.MinShaftSupport= ud.efSupport.Value;
+    p.RidgeGuide     = ud.cbRidge.Value;
+    p.MergeTips      = ud.cbMerge.Value;
 p.LenPenalty     = ud.efLenPen.Value;
 end
 

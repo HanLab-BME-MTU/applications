@@ -84,23 +84,37 @@ for f = 1:nFil
         t = fil.frames(j);
         img = double(movieData.channels_(iChan).loadImage(t));
         tip = fil.tipPos(j,:); base = fil.basePos(j,:);
-        axis_ = base - tip; aL = hypot(axis_(1),axis_(2));
+        % shaft geometry: use the traced path (curved shafts) when available,
+        % else the straight tip->base chord.
+        P = [tip; base];
+        if isfield(fil,'shaftPath') && numel(fil.shaftPath)>=j && size(fil.shaftPath{j},1)>=2
+            P = fil.shaftPath{j};
+        end
+        seg = hypot(diff(P(:,1)),diff(P(:,2))); cumS = [0; cumsum(seg)];
+        aL = cumS(end);
         if aL < 1, continue; end
-        u = axis_/aL;                       % tip->base unit; outward = -u
+        u = (base - tip)/max(hypot(base(1)-tip(1),base(2)-tip(2)),eps);   % tip->base chord
         % tip
         [tipF(j), tipFa(j), tipFl(j)] = sampleForce(tip, -u, Fx, Fy, haveF, t);
         tipI(j) = sampleInt(img, tip, sampR);
         % base
         [baseF(j), ~, ~] = sampleForce(base, -u, Fx, Fy, haveF, t);
         baseI(j) = sampleInt(img, base, sampR);
-        % shaft profile along tip->base
+        % shaft profile along the path (tip -> base); axial direction = local tangent
         ss = (0:shaftStep:aL)';
         sp = struct('s_nm',[],'force',[],'forceAxial',[],'talin',[]);
         sp.s_nm = ss * pix;
         sp.force=nan(numel(ss),1); sp.forceAxial=nan(numel(ss),1); sp.talin=nan(numel(ss),1);
+        [cu,iu0] = unique(cumS);
         for q = 1:numel(ss)
-            pt = tip + ss(q)*u;
-            [sp.force(q), sp.forceAxial(q), ~] = sampleForce(pt, -u, Fx, Fy, haveF, t);
+            if numel(cu) >= 2
+                pt = [interp1(cu,P(iu0,1),ss(q)), interp1(cu,P(iu0,2),ss(q))];
+                kq = min(max(find(cumS<=ss(q),1,'last'),1),numel(seg));
+                tg = [P(kq+1,1)-P(kq,1), P(kq+1,2)-P(kq,2)]; tg = tg/max(norm(tg),eps);
+            else
+                pt = tip + ss(q)*u; tg = u;
+            end
+            [sp.force(q), sp.forceAxial(q), ~] = sampleForce(pt, -tg, Fx, Fy, haveF, t);
             sp.talin(q) = sampleInt(img, pt, sampR);
         end
         shaftProfile{j} = sp;
@@ -135,9 +149,24 @@ for f = 1:nFil
     progressText(f/max(1,nFil),'Filopodia sampling');
 end
 
-save(outFile, 'filoSamples', '-v7.3');
 progressText(1,'Filopodia sampling');
 fprintf('Sampling done: %d filopodia sampled (%d frames with traction).\n', nFil, nnz(haveF));
+
+%% cell-edge traction (filopodia excluded) and tip force kinetics
+dt = movieData.timeInterval_; if isempty(dt), dt = 1; end
+edgeTraction = [];
+if getfielddef(p,'DoEdgeTraction',true)
+    edgeTraction = sampleFilopodiaEdgeTraction(movieData, filopodia, forceField, p);
+end
+kinetics = [];
+if getfielddef(p,'DoKinetics',true)
+    kinetics = analyzeFilopodiaForceKinetics(filoSamples, filopodia, dt, p);
+end
+states = [];
+if getfielddef(p,'DoStates',true)
+    states = analyzeFilopodiaStates(movieData, filoSamples, filopodia, forceField, iChan, p);
+end
+save(outFile, 'filoSamples', 'edgeTraction', 'kinetics', 'states', '-v7.3');
 end
 
 % ===================================================================

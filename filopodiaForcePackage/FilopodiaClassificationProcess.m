@@ -128,7 +128,8 @@ classdef FilopodiaClassificationProcess < DataProcessingProcess
             funParams.SegProcessIndex = [];     % []->find FilopodiaSegmentationProcess
             funParams.DetProcessIndex = [];     % []->find FilopodiaDetectionProcess
             % --- tip eligibility (only WELL-TRACKED adhesions drive geometry) ---
-            funParams.MinTipLifetime  = 5;      % frames
+            funParams.MinTipLifetime  = 5;      % frames (legacy; used only if MinTipLifetime_s is empty)
+            funParams.MinTipLifetime_s = 22;    % seconds; min tip track lifetime (>= 3 frames always)
             funParams.MinLinearFrac   = 0.6;    % lower: allow lateral-sweeping filopodia
             funParams.MinTrajSpread   = 3;      % px; below this = stationary (linearity n/a)
             funParams.MinTipDist      = 6;      % px
@@ -151,6 +152,20 @@ classdef FilopodiaClassificationProcess < DataProcessingProcess
             funParams.LenPenalty      = 0.6;
             funParams.MinReachFrac    = 0.5;
             funParams.VelSmoothWin    = 3;
+            % --- ridge-guided shaft tracing + tip merging (traceFilopodiaShafts) ---
+            funParams.RidgeGuide      = true;   % follow P1 steerable ridge corridor
+            funParams.RidgeBridge     = 2;      % px; dilation that closes ridge gaps
+            funParams.RidgeSnap       = 6;      % px; tip -> corridor snap radius
+            funParams.MaxTortuosity   = 1.5;    % path length / chord limit
+            funParams.WAngle          = 0.1;    % soft edge-normal prior (straight fallback)
+            funParams.StraightAngleStep = 3;    % deg
+            funParams.BaseJumpTol     = 6;      % px; tolerance around the filopodium's persistent base
+            funParams.RidgeTrackFrac  = 0.5;    % fraction of ridge frames to keep curved paths
+            funParams.MinShaftSupport = 0.5;    % min fraction of the shaft path on ridge evidence
+            funParams.SupportTol      = 2;      % px; tolerance around the P1 ridge mask
+            funParams.MergeTips       = true;   % merge tips lying on a longer shaft
+            funParams.MergeDist       = 5;      % px
+            funParams.MergeFrac       = 0.5;    % fraction of common frames
             funParams.OutputDirectory = [outputDir filesep 'FilopodiaForcePackage' filesep 'FilopodiaClassification'];
         end
     end

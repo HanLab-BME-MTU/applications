@@ -61,6 +61,10 @@ classdef FilopodiaTrackingProcess < TrackingProcess
 
         function run(obj, varargin)
             % Run the stock u-track tracking, then append adhesionTracks.
+            % keep the per-gap-length vectors consistent with timeWindow (a
+            % mismatch makes getSearchRegionRDS fail with a vertcat error)
+            fp = obj.funParams_; fp2 = syncGapVectors(fp);
+            if ~isequal(fp, fp2), obj.setPara(fp2); end
             run@TrackingProcess(obj, varargin{:});
             try
                 appendAdhesionTracks(obj);
@@ -115,6 +119,8 @@ classdef FilopodiaTrackingProcess < TrackingProcess
             funParams.gapCloseParam.mergeSplit  = 0;   % tips don't merge/split
             funParams.gapCloseParam.minTrackLen = 3;   % drop 1-2 frame flickers
             funParams.gapCloseParam.diagnostics = 0;
+            % u-track needs brownStdMult/linStdMult to have one entry per gap length
+            funParams = syncGapVectors(funParams);
 
             % single talin channel by default (not all channels)
             funParams.ChannelIndex = funParams.DetProcessIndex;
@@ -125,6 +131,24 @@ classdef FilopodiaTrackingProcess < TrackingProcess
 end
 
 % =====================================================================
+function fp = syncGapVectors(fp)
+% brownStdMult and linStdMult of the gap-closing cost matrix are indexed by
+% gap length, so they must be timeWindow x 1. Pad with the last value or trim.
+if ~isfield(fp,'gapCloseParam') || ~isfield(fp,'costMatrices') || numel(fp.costMatrices) < 2, return; end
+tw = fp.gapCloseParam.timeWindow;
+names = {'brownStdMult','linStdMult'};
+for q = 1:numel(names)
+    nm = names{q};
+    if isfield(fp.costMatrices(2).parameters, nm)
+        v = fp.costMatrices(2).parameters.(nm); v = v(:);
+        if isempty(v), v = 3; end
+        if numel(v) < tw, v = [v; repmat(v(end), tw-numel(v), 1)];
+        elseif numel(v) > tw, v = v(1:tw); end
+        fp.costMatrices(2).parameters.(nm) = v;
+    end
+end
+end
+
 function appendAdhesionTracks(obj)
 % Convert u-track tracksFinal into adhesionTracks and save into the same
 % per-channel output file, so Processes 4-6 can read it directly. The

@@ -74,6 +74,25 @@ classdef FilopodiaSamplingProcess < DataProcessingProcess
             funParams.NormProfileN      = 50;      % # points for length-normalized shaft profile (tip=0 -> base=1)
             funParams.SampleStat        = 'mean';  % 'mean'|'median'|'max'
             funParams.BatchMode         = false;
+            % cell-edge (lamellipodial) traction, filopodia excluded
+            funParams.DoEdgeTraction       = true;
+            funParams.EdgeBandWidth_nm     = 2000;  % band inside the cell boundary
+            funParams.EdgeExcludeRadius_nm = 1000;  % around filopodia bases / shafts
+            funParams.EdgeBgDist_nm        = 4000;  % traction QC: background ring, inner distance from the cell
+            funParams.EdgeBgOuter_nm       = 10000; % outer distance
+            funParams.EdgeBgBorderFrac     = 0.12;  % image border fraction never used as background
+            % extending / stalled / retracting states (Filopodyan thresholds), edge dynamics
+            funParams.DoStates             = true;
+            funParams.StateVelThresh_nmps  = 32.5;  % nm/s
+            funParams.StateSmooth_s        = 10;    % s; rolling mean of tip movement
+            funParams.LocalEdgeRIn_nm      = 1000;  % adjacent-edge annulus around the base
+            funParams.LocalEdgeROut_nm     = 3000;
+            % tip force kinetics (build-up / hold / release)
+            funParams.DoKinetics           = true;
+            funParams.MinKineticsLifetime  = 15;    % frames (legacy; used only if MinKineticsLifetime_s is empty)
+            funParams.MinKineticsLifetime_s = 40;   % seconds (>= 10 frames always)
+            funParams.KineticsMaxDt_s      = 4;     % s; skip kinetics for movies sampled slower than this
+            funParams.KineticsMaxLag       = 10;    % frames; talin-force cross-correlation
         end
     end
 end
