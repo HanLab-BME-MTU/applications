@@ -50,3 +50,9 @@ sampleMovieFilopodia now also saves, in filoSamples.mat:
 - kinetics (analyzeFilopodiaForceKinetics.m): per-filopodium tip force build-up / hold / release metrics
   and talin-force cross-correlation, for filopodia with >= MinKineticsLifetime (15) frames.
 filopodiaForceBatch reads both and writes edge_*, kin_* and perCell_* figures and CSVs.
+
+## Bead bleed-through (Dec 2026)
+All steps load the talin image through loadFilopodiaImage.m, which subtracts alpha * bead image
+(alpha fitted per frame on background pixels). Settings live in the P1 process (BleedCorrection,
+BleedChannelIndex). checkFilopodiaBleedthrough.m reports the leak per movie. After changing this,
+re-run P1 to P6.

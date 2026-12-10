@@ -147,7 +147,7 @@ end
 function onChannelChange(fig)
 ud = fig.UserData;
 fr = round(ud.efFrame.Value);
-img = double(ud.MD.channels_(ud.ddChannel.Value).loadImage(fr));
+img = loadFilopodiaImage(ud.MD, ud.ddChannel.Value, fr);
 mx = max(img(:)); mn = min(img(:));
 if mx<=mn, mx=mn+1; end
 ud.slLevel.Limits = [mn mx];
@@ -208,7 +208,7 @@ end
 function doPreview(fig)
 ud = fig.UserData;
 fr = min(max(round(ud.efFrame.Value),1),ud.MD.nFrames_);
-img = double(ud.MD.channels_(ud.ddChannel.Value).loadImage(fr));
+img = loadFilopodiaImage(ud.MD, ud.ddChannel.Value, fr);
 p = collectParams(ud);
 manual = [];
 if strcmp(ud.ddMethod.Value,'manual'), manual = ud.efLevel.Value; end

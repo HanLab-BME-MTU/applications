@@ -114,7 +114,7 @@ function doPreview(fig)
 ud = fig.UserData;
 fr = min(max(round(ud.efFrame.Value),1),ud.MD.nFrames_);
 iChan = ud.ddChannel.Value;
-img = double(ud.MD.channels_(iChan).loadImage(fr));
+img = loadFilopodiaImage(ud.MD, iChan, fr);
 
 imshow(img,[],'Parent',ud.ax); hold(ud.ax,'on');
 mn=min(img(:)); mx=max(img(:)); b=1; try, b=ud.slBright.Value; catch, end

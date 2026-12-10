@@ -33,7 +33,7 @@ proc.setOutFilePaths(outFilePaths);
 chan = movieData.channels_(iChan);
 fprintf('Segmentation: loading %d frames...\n', nProc);
 imgs = cell(1, nProc);
-for k = 1:nProc, imgs{k} = double(chan.loadImage(frames(k))); end
+for k = 1:nProc, imgs{k} = loadFilopodiaImage(movieData, iChan, frames(k)); end   % bead bleed-through removed
 
 %% progress bar
 progressText(0, 'Filopodia segmentation', 'Filopodia segmentation');

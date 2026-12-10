@@ -155,7 +155,7 @@ function doPreview(fig)
 ud = fig.UserData;
 fr = min(max(round(ud.efFrame.Value),1),ud.MD.nFrames_);
 iChan = ud.ddChannel.Value;
-img = double(ud.MD.channels_(iChan).loadImage(fr));
+img = loadFilopodiaImage(ud.MD, iChan, fr);
 p = collectParams(ud);
 
 imshow(img,[],'Parent',ud.ax); hold(ud.ax,'on');
@@ -238,7 +238,7 @@ try
         for nm = fieldnames(S)', seg.(nm{1}) = S.(nm{1}); end
         return;
     end
-    img = double(MD.channels_(iChan).loadImage(fr));
+    img = loadFilopodiaImage(MD, iChan, fr);
     seg.bodyMask = segmentFilopodiaBody(img, pr.funParams_);
 catch
 end

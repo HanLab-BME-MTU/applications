@@ -76,7 +76,7 @@ for ii = 1:nc
     end
 
     % --- load talin image + body mask for this frame ---
-    img = double(MD.channels_(iChan).loadImage(fr));
+    img = loadFilopodiaImage(MD, iChan, fr);
     bodyMask = loadBodyMask(MD, fr);
 
     % --- draw ---
