@@ -35,6 +35,13 @@ segOutDir = segProc.funParams_.OutputDirectory;
 detFile = detProc.outFilePaths_{1,iChan};
 if isempty(detFile)||exist(detFile,'file')~=2, detFile = fullfile(detProc.funParams_.OutputDirectory,'filoDetection.mat'); end
 Sdet = load(detFile,'adhesionInfo'); adhesionInfo = Sdet.adhesionInfo;
+% P2 'morph' mode: every tip comes with its traced filopodium (base, path)
+isMorph = false; morphInfo = {};
+dv = who('-file', detFile);
+if all(ismember({'tipSource','morphInfo'}, dv))
+    Sm = load(detFile,'tipSource','morphInfo');
+    isMorph = strcmp(Sm.tipSource,'morph'); morphInfo = Sm.morphInfo;
+end
 
 trkFile = trkProc.outFilePaths_{1,iChan};
 if isempty(trkFile)||exist(trkFile,'file')~=2, trkFile = fullfile(trkProc.funParams_.OutputDirectory,'filoTracks.mat'); end
@@ -130,15 +137,33 @@ for f = 1:nTip
 end
 tr1 = repmat({[]},1,nTip);             % per tip: struct array over its frames
 for f = 1:nTip, tr1{f} = repmat(struct('ok',false,'path',[],'L',NaN,'ang',NaN,'mode','none','support',NaN), numel(tipTracks(f).frames),1); end
+if isMorph, fprintf('P2 ran in morph mode: shafts are taken from the P2 filopodium traces.\n'); end
 fprintf('Pass A: tracing shafts for %d tip tracks over %d frames...\n', nTip, nF);
 progressText(0,'Pass A: shaft tracing','Filopodia P4 pass A');
 for t = 1:nF
     if ~isempty(obs{t}) && ~isempty(bodyByFrame{t})
         xy = zeros(size(obs{t},1),2);  % double
         for q = 1:size(obs{t},1), xy(q,:) = double(tipTracks(obs{t}(q,1)).pos(obs{t}(q,2),:)); end
+        if isMorph
+            % shaft = the filopodium P2 traced for this tip (path stored base ->
+            % tip; P4 paths run tip -> base). Frames where the track was
+            % gap-closed have no detection and get the persistent base below.
+            fm = []; if t <= numel(morphInfo), fm = morphInfo{t}; end
+            if ~isempty(fm)
+                mt = cat(1, fm.tipPos);
+                for q = 1:size(obs{t},1)
+                    [dm, km] = min(hypot(mt(:,1)-xy(q,1), mt(:,2)-xy(q,2)));
+                    if dm > 2, continue; end
+                    Pm = flipud(double(fm(km).path));
+                    tr1{obs{t}(q,1)}(obs{t}(q,2)) = struct('ok',true,'path',Pm,'L',double(fm(km).L), ...
+                        'ang',atan2(Pm(end,2)-Pm(1,2), Pm(end,1)-Pm(1,1)),'mode','morph','support',NaN);
+                end
+            end
+        else
         o = traceFilopodiaShafts(xy, bodyByFrame{t}, thetaByFrame{t}, resByFrame{t}, shaftByFrame_{t}, pw);
         for q = 1:size(obs{t},1)
             tr1{obs{t}(q,1)}(obs{t}(q,2)) = struct('ok',o(q).ok,'path',o(q).path,'L',o(q).L,'ang',o(q).ang,'mode',o(q).mode,'support',NaN);
+        end
         end
     end
     progressText(t/nF,'Pass A: shaft tracing');
@@ -176,7 +201,7 @@ for f = 1:nTip
     med = median(B(D(cand(1),:) <= bTol, :), 1);
     [~,ii] = min(hypot(B(cand,1)-med(1), B(cand,2)-med(2)));
     seedQ = cand(ii); jSeed = okj(seedQ);
-    ridgeTrack = mean(strcmp({T(okj).mode},'ridge')) >= rFrac;
+    ridgeTrack = mean(ismember({T(okj).mode},{'ridge','morph'})) >= rFrac;
     nAll = numel(T);
     baseJ = nan(nAll,2); baseJ(jSeed,:) = B(seedQ,:);
     order = [jSeed+1:nAll, jSeed-1:-1:1];
@@ -193,7 +218,7 @@ for f = 1:nTip
         x0 = double(tipTracks(f).pos(j,1)); y0 = double(tipTracks(f).pos(j,2));
         if T(j).ok
             dev = hypot(T(j).path(end,1)-bs(1), T(j).path(end,2)-bs(2));
-            if dev <= bTol && (j == jSeed || (ridgeTrack && strcmp(T(j).mode,'ridge'))), continue; end
+            if dev <= bTol && (j == jSeed || (ridgeTrack && any(strcmp(T(j).mode,{'ridge','morph'})))), continue; end
             if dev > bTol, nRebased = nRebased + 1; end
         end
         Lb = hypot(bs(1)-x0, bs(2)-y0);
@@ -214,6 +239,7 @@ fprintf('Persistent base: %d filopodium-frames re-attached to their track''s bas
 % across dark background has low support whatever its length, so tracks are
 % rejected on this evidence (MinShaftSupport) instead of a tight length cap.
 minSup = getfielddef(p,'MinShaftSupport',0.5);
+if isMorph, minSup = 0; end      % morph traces already passed their own (null-calibrated) ridge evidence test
 for f = 1:nTip
     for j = 1:numel(tr1{f})
         if tr1{f}(j).ok

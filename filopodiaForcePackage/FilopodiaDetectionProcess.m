@@ -101,7 +101,8 @@ classdef FilopodiaDetectionProcess < DetectionProcess
             funParams.ConfRadius      = [];         % default 2*sigma
             funParams.WindowSize      = [];         % default 4*sigma
             % detection mode
-            funParams.DetectMode = 'auto';          % 'auto' (multi-frame->all, 1-frame->tip) | 'all' | 'tip'
+            funParams.DetectMode = 'auto';          % 'auto' (multi-frame->all, 1-frame->tip) | 'all' | 'tip' | 'morph' (steerable-ridge filopodia, no punctum needed)
+            funParams.Morph = struct();             % 'morph' mode: overrides of detectFilopodiaMorph parameters, e.g. struct('NullPct',99.5)
             funParams.BaseInsideBand = 4;           % px inside body edge still counted as a (base) adhesion ('all' mode)
             % ridge-tip augmentation ('all' mode): seed dim tips from the main shaftMask
             funParams.UseRidgeTips       = false;   % OFF: tips come from blob detection + shaft trace (P4), not ridge endpoints
