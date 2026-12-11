@@ -10,7 +10,7 @@ function [mdNew, info] = matchMovieAndRefROI(input, varargin)
 %
 % Originals are not modified. For each MovieData, a new folder
 %   <seriesDir>/ROImatched/
-%       ch01, ch02, ...      cropped frames (same file names, same class)
+%       ch01, ch02, ...      cropped frames (frame_####.tif, same class)
 %       reference/           cropped reference bead image
 %       movieData.mat        new MovieData (metadata copied from original)
 %       ROImatchInfo.mat     offsets, crop ranges, correlation peak
@@ -21,6 +21,7 @@ function [mdNew, info] = matchMovieAndRefROI(input, varargin)
 % usage:
 %   matchMovieAndRefROI('/path/to/MovieList/movieList.mat')   % TFMprep output
 %   matchMovieAndRefROI(MD, 'refPath', '/path/to/ref.tif')    % single movie
+%   matchMovieAndRefROI(ML, 'refPath', {ref1, ref2, ...})      % Bio-Formats movies
 %   matchMovieAndRefROI(ML, 'beadChan', 2, 'movieFrame', 1)
 %
 % input:
@@ -28,7 +29,8 @@ function [mdNew, info] = matchMovieAndRefROI(input, varargin)
 %               movieData.mat
 % parameters:
 %   beadChan    bead channel index in the movie (default 2, same as TFMprep)
-%   refPath     reference image path. Only for a single MovieData. If empty,
+%   refPath     reference image path (char), or a cell array with one path per
+%               MovieData (same order as the MovieList). If empty,
 %               <seriesDir>/reference/*.tif written by TFMprep is used.
 %   movieFrame  movie frame used for matching (default 1)
 %   minOverlap  minimum overlap fraction (of the smaller image) allowed for
@@ -48,7 +50,7 @@ function [mdNew, info] = matchMovieAndRefROI(input, varargin)
 ip = inputParser;
 ip.addRequired('input');
 ip.addParameter('beadChan', 2, @(x) isnumeric(x) && isscalar(x) && x>=1);
-ip.addParameter('refPath', '', @(x) ischar(x) || isstring(x));
+ip.addParameter('refPath', '', @(x) ischar(x) || isstring(x) || iscellstr(x));
 ip.addParameter('movieFrame', 1, @(x) isnumeric(x) && isscalar(x) && x>=1);
 ip.addParameter('minOverlap', 0.5, @(x) isnumeric(x) && isscalar(x) && x>0 && x<=1);
 ip.addParameter('minPeak', 0.3, @(x) isnumeric(x) && isscalar(x));
@@ -56,7 +58,8 @@ ip.addParameter('outName', 'ROImatched', @(x) ischar(x) || isstring(x));
 ip.addParameter('useParfor', true, @islogical);
 ip.parse(input, varargin{:});
 p = ip.Results;
-p.refPath = char(p.refPath);
+if isstring(p.refPath), p.refPath = cellstr(p.refPath); end
+if ischar(p.refPath) && ~isempty(p.refPath), p.refPath = {p.refPath}; end
 p.outName = char(p.outName);
 
 ML = [];
@@ -79,7 +82,8 @@ if ~isempty(ML)
     MDs = [MDs{:}];
 end
 nMD = numel(MDs);
-assert(isempty(p.refPath) || nMD==1, 'refPath can only be given for a single MovieData.');
+assert(isempty(p.refPath) || numel(p.refPath)==nMD, ...
+    'refPath must have one path per MovieData (%d given, %d movies).', numel(p.refPath), nMD);
 
 % workers for frame writing (0 = run serially)
 nWorkers = 0;
@@ -100,10 +104,11 @@ for k = 1:nMD
 
     % reference path
     if ~isempty(p.refPath)
-        refPath = p.refPath;
+        refPath = p.refPath{k};
     else
         refList = dir(fullfile(seriesDir,'reference','*.tif'));
-        assert(~isempty(refList), 'No reference tif in %s', fullfile(seriesDir,'reference'));
+        assert(~isempty(refList), ['No reference tif in %s. ' ...
+            'Give the ref with ''refPath'' (e.g. for Bio-Formats movies).'], fullfile(seriesDir,'reference'));
         if numel(refList) > 1
             warning('matchMovieAndRefROI:multiRef','Multiple refs in %s. Using %s', ...
                 fullfile(seriesDir,'reference'), refList(1).name);
@@ -147,22 +152,28 @@ for k = 1:nMD
     newRefPath = fullfile(refOutDir, [refName '_' p.outName refExt]);
     imwrite(refRaw(rR, rC), newRefPath);
 
-    % cropped movie channels (read raw files to keep class and file names)
-    chPaths  = MD.getChannelPaths();
-    imgNames = MD.getImageFileNames();
+    % cropped movie channels, written as TIFF series (chNN/frame_####.tif).
+    % Frames are read through the MovieData reader, so this works for both
+    % TIFF-series and Bio-Formats (e.g. .ome.tif, .nd2) movies.
     nChan = numel(MD.channels_);
+    nT = MD.nFrames_;
     newChannels = Channel.empty(0, nChan);
     for c = 1:nChan
-        [~, chFolder] = fileparts(chPaths{c});
-        newChDir = fullfile(outDir, chFolder);
+        newChDir = fullfile(outDir, sprintf('ch%02d', c));
         if exist(newChDir,'dir'), rmdir(newChDir,'s'); end
         mkdir(newChDir);
-        srcDir = chPaths{c};
-        names  = imgNames{c};
-        parfor (t = 1:numel(names), nWorkers)
-            I = imread(fullfile(srcDir, names{t}));
-            imwrite(I(mR, mC), fullfile(newChDir, names{t}));
+        % Bio-Formats readers (Java) cannot be sent to parfor workers, so
+        % read serially and only parallelize the writing.
+        stack = cell(nT,1);
+        for t = 1:nT
+            I = MD.channels_(c).loadImage(t);
+            if isfloat(I), I = uint16(I); end   % imwrite clips floats to [0,1]
+            stack{t} = I(mR, mC);
         end
+        parfor (t = 1:nT, nWorkers)
+            imwrite(stack{t}, fullfile(newChDir, sprintf('frame_%04d.tif', t)));
+        end
+        clear stack
         newChannels(c) = Channel(newChDir);
         copyProps(MD.channels_(c), newChannels(c), ...
             {'name_','emissionWavelength_','excitationWavelength_','exposureTime_', ...
