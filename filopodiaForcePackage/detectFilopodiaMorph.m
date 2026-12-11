@@ -63,7 +63,9 @@ function [filo, dbg] = detectFilopodiaMorph(img, bodyMask, p, res, theta)
 %   MaxGap 10, MinLen 6, MaxLen 400, BumpRadius 12, BoundaryStep 3,
 %   SeedMinSep 8, BaseMinSep 8, ReachFrac 0, MinReach 5, BodyCross 30,
 %   NullPct 99, LowPct 90, MergeDist 4, RimWidth 6, AheadClearFrac 0
-%   (0 = off), CrossDist 2
+%   (0 = off), CrossDist 2, TipPct (= NullPct; background percentile for the
+%   1-px tip extension), ResumeFactor 1.5 (signal must exceed this multiple of
+%   the threshold to continue a trace after a gap longer than 4 px)
 % filo(k): basePos [x y], tipPos, path (N x 2, base -> tip), L (px, arc
 %   length), ang (rad, base -> tip), score (mean contrast / thrHi),
 %   fracSignal (fraction of steps above thrHi), seedType ('bump'|'edge')
@@ -83,6 +85,7 @@ maxL = gf(p,'MaxLen',400);      Rb   = gf(p,'BumpRadius',12); bStep = gf(p,'Boun
 sSep = gf(p,'SeedMinSep',8);    bSep = gf(p,'BaseMinSep',8);  rFrac = gf(p,'ReachFrac',0); minReach = gf(p,'MinReach',5);
 pHi  = gf(p,'NullPct',99);      pLo  = gf(p,'LowPct',90);     mrg = gf(p,'MergeDist',4);
 rimW = gf(p,'RimWidth',6);      aheadF = gf(p,'AheadClearFrac',0);  xDist = gf(p,'CrossDist',2);
+resumeF = gf(p,'ResumeFactor',1.5);
 bCross = gf(p,'BodyCross',30);        tRate = gf(p,'TurnRate',1.5);
 
 filo = struct('basePos',{},'tipPos',{},'path',{},'L',{},'ang',{},'score',{},'fracSignal',{},'seedType',{});
@@ -151,7 +154,12 @@ if numel(zn) < 50, return; end
 thrHi = zn(max(1, round(pHi/100*numel(zn))));
 thrLo = zn(max(1, round(pLo/100*numel(zn))));
 ct = sort(ct(isfinite(ct)));
-thrTip = ct(max(1, round(pLo/100*numel(ct))));
+% The tip is extended 1 px at a time with a short (3 px) filter. Its threshold
+% is the SAME strict background percentile as the detection threshold (TipPct,
+% default NullPct). It used to be the loose LowPct (90), which noise passes one
+% time in ten, so every trace grew by up to the look-ahead beyond its signal.
+pTip = gf(p,'TipPct',pHi);
+thrTip = ct(max(1, round(pTip/100*numel(ct))));
 zfun = @(pos, ang) lineZ(rawf, pos, ang, SC, mu, sd);
 dbg.thrHi = thrHi; dbg.thrLo = thrLo; dbg.nullN = numel(zn);
 dbg.steerable = useSteer; dbg.scales = SC; dbg.zfun = zfun;       % [zmax, zPerScale] = dbg.zfun(pos, ang)
@@ -250,6 +258,11 @@ for q = 1:size(seeds,1)
             best = zfun(pos, dNew);
             if ~isfinite(best), best = -Inf; end
         end
+        % RESUMING AFTER A GAP: a dip of one or two steps is tolerated as is,
+        % but once the signal has been absent for more than 4 px it only
+        % counts again if it is clearly there (ResumeFactor x threshold), so a
+        % trace is not carried on by marginal responses beyond its real end.
+        if gap > 4 && best < resumeF*thrHi, best = -Inf; end
         if best >= thrHi
             d = dNew;
             gap = 0; bodyRun = 0; nSig = nSig + 1; cs(end+1) = best; %#ok<AGROW>
