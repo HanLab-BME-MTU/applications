@@ -38,8 +38,9 @@ function [filo, dbg] = detectFilopodiaMorph(img, bodyMask, p, res, theta)
 %     b) boundary scan: every BoundaryStep px, contrast along the outward
 %        normal +/- SeedAngleTol; local maxima above thrHi are seeds.
 %  4. TRACE outward from each seed in steps of Step px. At each step the
-%     best direction within +/- AngleTol of the current one is taken
-%     (total deviation from the start limited to MaxDev). While contrast is
+%     direction turns toward the best one within +/- AngleTol by at most
+%     TurnRate deg/px (total deviation from the start limited to MaxDev), and
+%     the signal is judged along the direction actually taken. While contrast is
 %     below thrHi the trace coasts straight for up to MaxGap px (dim stretch,
 %     or a gap before a tip punctum); the tip is the end of the last stretch
 %     with significant signal.
@@ -58,7 +59,7 @@ function [filo, dbg] = detectFilopodiaMorph(img, bodyMask, p, res, theta)
 %
 % p fields (px unless noted; all optional): SmoothSigma 1,
 %   Scales [6 3; 12 4; 20 6] (rows [LookAhead SideOffset]; the contrast is
-%   z-scored per scale and the maximum over scales is used), Step 2, AngleTol 15 (deg), SeedAngleTol 60, MaxDev 90,
+%   z-scored per scale and the maximum over scales is used), Step 2, AngleTol 15 (deg), SeedAngleTol 60, MaxDev 60, TurnRate 1.5 (deg/px),
 %   MaxGap 10, MinLen 6, MaxLen 400, BumpRadius 12, BoundaryStep 3,
 %   SeedMinSep 8, BaseMinSep 8, ReachFrac 0, MinReach 5, BodyCross 30,
 %   NullPct 99, LowPct 90, MergeDist 4, RimWidth 6, AheadClearFrac 0
@@ -77,12 +78,12 @@ SC   = gf(p,'Scales',[6 3; 12 4; 20 6]);   % rows: [LookAhead SideOffset] (px), 
 eMrg = gf(p,'EdgeMargin',2);
 LA   = max(SC(:,1)); sw = max(SC(:,2));
 st   = gf(p,'Step',2);          aTol = gf(p,'AngleTol',15);   sTol = gf(p,'SeedAngleTol',60);
-mDev = gf(p,'MaxDev',90);       mGap = gf(p,'MaxGap',10);     minL = gf(p,'MinLen',6);
+mDev = gf(p,'MaxDev',60);       mGap = gf(p,'MaxGap',10);     minL = gf(p,'MinLen',6);
 maxL = gf(p,'MaxLen',400);      Rb   = gf(p,'BumpRadius',12); bStep = gf(p,'BoundaryStep',3);
 sSep = gf(p,'SeedMinSep',8);    bSep = gf(p,'BaseMinSep',8);  rFrac = gf(p,'ReachFrac',0); minReach = gf(p,'MinReach',5);
 pHi  = gf(p,'NullPct',99);      pLo  = gf(p,'LowPct',90);     mrg = gf(p,'MergeDist',4);
 rimW = gf(p,'RimWidth',6);      aheadF = gf(p,'AheadClearFrac',0);  xDist = gf(p,'CrossDist',2);
-bCross = gf(p,'BodyCross',30);
+bCross = gf(p,'BodyCross',30);        tRate = gf(p,'TurnRate',1.5);
 
 filo = struct('basePos',{},'tipPos',{},'path',{},'L',{},'ang',{},'score',{},'fracSignal',{},'seedType',{});
 dbg = struct('thrHi',NaN,'thrLo',NaN,'seeds',zeros(0,2),'nullN',0,'scales',[],'zfun',[],'steerable',false,'seedDir',[],'seedType',{{}},'seedFate',{{}});
@@ -236,8 +237,21 @@ for q = 1:size(seeds,1)
             if isfinite(bv), best = bv; ba = ac(kb); end
         end
         nStep = nStep + 1;
+        % Filopodia are stiff: turn toward the best direction by at most
+        % TurnRate deg per px (free within AngleTol over the first 10 px, where
+        % the seed direction is still being corrected), and judge the signal
+        % ALONG THE DIRECTION ACTUALLY TAKEN, not along the best candidate.
+        % Otherwise a trace that has reached the true tip swerves onto a
+        % neighbouring filopodium seen at an angle by the look-ahead.
+        if isfinite(best)
+            dd = atan2(sin(ba-d), cos(ba-d));
+            if len >= 10, lim = deg2rad(tRate*st); dd = max(min(dd, lim), -lim); end
+            dNew = d + dd;
+            best = zfun(pos, dNew);
+            if ~isfinite(best), best = -Inf; end
+        end
         if best >= thrHi
-            d = atan2(0.6*sin(d)+0.4*sin(ba), 0.6*cos(d)+0.4*cos(ba));
+            d = dNew;
             gap = 0; bodyRun = 0; nSig = nSig + 1; cs(end+1) = best; %#ok<AGROW>
         elseif len > 6 && dOut(min(max(round(pos(2)),1),H), min(max(round(pos(1)),1),W)) <= eMrg + 1
             % on or under the cell (no evidence is defined there): a filopodium
