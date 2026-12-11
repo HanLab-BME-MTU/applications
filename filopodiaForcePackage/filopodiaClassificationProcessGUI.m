@@ -58,6 +58,17 @@ ud.ddSource = uidropdown(sp,'Items',{'punctum','morph'},'Value',srcNow, ...
     'Tooltip','punctum: tracked talin punctum = tip, shaft traced to the body. morph: filopodia from the steerable ridge response (no punctum needed); P2/P3 puncta become shaft adhesions');
 ud.ddSource.Layout.Row=r; ud.ddSource.Layout.Column=2;
 
+mp0 = gf(fp,'Morph',struct()); if ~isstruct(mp0), mp0 = struct(); end
+r=r+1; lbl(sp,r,'Morph: min length (px)');
+ud.efMorphLen = uieditfield(sp,'numeric','Value',gf(mp0,'MinLen',6),'Limits',[1 Inf], ...
+    'Tooltip','morph only: shortest filopodium kept. Raise (e.g. 20 to 30) to drop the many short stubs along the edge');
+ud.efMorphLen.Layout.Row=r; ud.efMorphLen.Layout.Column=2;
+
+r=r+1; lbl(sp,r,'Morph: threshold (bg %)');
+ud.efMorphPct = uieditfield(sp,'numeric','Value',gf(mp0,'NullPct',99),'Limits',[50 99.99], ...
+    'Tooltip','morph only: percentile of the background ridge statistic used as detection threshold. Higher = stricter (99, 99.5, 99.9)');
+ud.efMorphPct.Layout.Row=r; ud.efMorphPct.Layout.Column=2;
+
 r=r+1; lbl(sp,r,'Min tip lifetime (s)');
 ud.efLife = uieditfield(sp,'numeric','Value',gf(fp,'MinTipLifetime_s',22),'Limits',[0 Inf], ...
     'Tooltip','Tip track must persist at least this long (seconds; at least 3 frames are always required)');
@@ -142,6 +153,8 @@ ud.slBright.ValueChangedFcn = @(s,~) doPreview(fig);
 ud.ddChannel.ValueChangedFcn = @(s,~) doPreview(fig);
 ud.efFrame.ValueChangedFcn = @(s,~) doPreview(fig);
 ud.ddSource.ValueChangedFcn = @(s,~) doPreview(fig);
+ud.efMorphLen.ValueChangedFcn = @(s,~) doPreview(fig);
+ud.efMorphPct.ValueChangedFcn = @(s,~) doPreview(fig);
 % shaft-tracing params recompute the preview live (true tuning)
 ud.efMaxShaft.ValueChangedFcn = @(s,~) doPreview(fig);
 ud.efBodyAng.ValueChangedFcn  = @(s,~) doPreview(fig);
@@ -275,6 +288,9 @@ function p = collectParams(ud)
 p = ud.proc.funParams_;
 p.ChannelIndex   = ud.ddChannel.Value;
 p.FilopodiaSource = ud.ddSource.Value;
+if ~isfield(p,'Morph') || ~isstruct(p.Morph), p.Morph = struct(); end
+p.Morph.MinLen  = ud.efMorphLen.Value;
+p.Morph.NullPct = ud.efMorphPct.Value;
 p.MinTipLifetime_s = ud.efLife.Value;
 p.MinLinearFrac  = ud.efLin.Value;
 p.MinTipDist     = ud.efTipDist.Value;
