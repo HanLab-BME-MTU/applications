@@ -15,6 +15,9 @@ function [filo, dbg] = previewFilopodiaMorph(MD, fr, varargin)
 %   'Probe', [xBase yBase xTip yTip]  prints the detection statistic along that
 %   line (use the data cursor to read the coordinates of a missed filopodium)
 %   and says whether a seed was found near its base.
+%   'Probe', 'click'  the same, but you click the points on the figure (base
+%   first, then along the filopodium to the tip; Enter to finish). 'toCell' in
+%   the printout is the distance of each point from the body mask (0 = on it).
 % Display: cyan = cell body, colored lines = filopodia (base -> tip), filled
 % dot = tip, small circle = base, grey + = seeds that did not give a filopodium.
 % Sangyoon J. Han / 2026
@@ -53,19 +56,28 @@ for k = 1:numel(filo)
     plot(ax, filo(k).tipPos(1), filo(k).tipPos(2), '.', 'Color', c, 'MarkerSize', 14);
     plot(ax, filo(k).basePos(1), filo(k).basePos(2), 'o', 'Color', c, 'MarkerSize', 4);
 end
-if numel(probe) == 4 && ~isempty(dbg.zfun)
+if (ischar(probe) || isstring(probe)) && strcmpi(probe,'click')
+    title(ax, 'click along the missed filopodium from BASE to TIP (2 or more points), then press Enter');
+    [cx, cy] = ginput; probe = [cx(:) cy(:)];
+elseif numel(probe) == 4
+    probe = reshape(probe, 2, 2)';
+end
+dB = bwdist(S.bodyMask);
+for iSeg = 1:size(probe,1)-1
+    if isempty(dbg.zfun), break; end
     % PROBE: why is a filopodium (base x1 y1 -> tip x2 y2) found or missed?
-    b0 = probe(1:2); t0 = probe(3:4);
+    b0 = probe(iSeg,:); t0 = probe(iSeg+1,:);
     a0 = atan2(t0(2)-b0(2), t0(1)-b0(1)); Lpr = hypot(t0(1)-b0(1), t0(2)-b0(2));
     plot(ax, [b0(1) t0(1)], [b0(2) t0(2)], 'w--', 'LineWidth', 1);
     fprintf('\n--- PROBE along base (%.0f,%.0f) -> tip (%.0f,%.0f), length %.0f px, direction %.0f deg ---\n', b0, t0, Lpr, rad2deg(a0));
     fprintf('threshold thrHi = %.2f (z). Scales [LookAhead SideOffset]: %s\n', dbg.thrHi, mat2str(dbg.scales));
-    fprintf('%8s %8s   %s\n', 'dist(px)', 'z max', 'z per scale (fine -> coarse)');
+    fprintf('%8s %8s %8s   %s\n', 'dist(px)', 'toCell', 'z max', 'z per scale (fine -> coarse)');
     for sd0 = 0:4:max(0, Lpr-4)
         pos = b0 + sd0*[cos(a0) sin(a0)];
         [zm, zs] = dbg.zfun(pos, a0);
         flag = ''; if zm >= dbg.thrHi, flag = '  *'; end
-        fprintf('%8.0f %8.2f   %s%s\n', sd0, zm, sprintf('%6.2f ', zs), flag);
+        dHere = dB(min(max(round(pos(2)),1),size(dB,1)), min(max(round(pos(1)),1),size(dB,2)));
+        fprintf('%8.0f %8.1f %8.2f   %s%s\n', sd0, dHere, zm, sprintf('%6.2f ', zs), flag);
     end
     if ~isempty(dbg.seeds)
         [dsd, ks] = min(hypot(dbg.seeds(:,1)-b0(1), dbg.seeds(:,2)-b0(2)));

@@ -43,9 +43,10 @@ function [filo, dbg] = detectFilopodiaMorph(img, bodyMask, p, res, theta)
 %     below thrHi the trace coasts straight for up to MaxGap px (dim stretch,
 %     or a gap before a tip punctum); the tip is the end of the last stretch
 %     with significant signal.
-%  5. Keep traces of length >= MinLen whose tip is at least
-%     max(MinReach, ReachFrac*L) away from the body (drops traces that hug
-%     the edge). NO BRANCHES: traces are ranked by evidence (score x L); one
+%  5. Keep traces of length >= MinLen that get at least
+%     max(MinReach, ReachFrac*L) away from the body somewhere along the way.
+%     A trace may pass over the cell for up to BodyCross px if signal resumes
+%     beyond it (filopodium lying along the cell). NO BRANCHES: traces are ranked by evidence (score x L); one
 %     that starts within BaseMinSep of a better trace's base, shares more
 %     than 30% of its path with it, ends at the same tip, or crosses it
 %     (closer than CrossDist) is removed.
@@ -57,10 +58,10 @@ function [filo, dbg] = detectFilopodiaMorph(img, bodyMask, p, res, theta)
 %
 % p fields (px unless noted; all optional): SmoothSigma 1,
 %   Scales [6 3; 12 4; 20 6] (rows [LookAhead SideOffset]; the contrast is
-%   z-scored per scale and the maximum over scales is used), Step 2, AngleTol 15 (deg), SeedAngleTol 60, MaxDev 40,
-%   MaxGap 10, MinLen 6, MaxLen 200, BumpRadius 12, BoundaryStep 3,
-%   SeedMinSep 8, BaseMinSep 8, ReachFrac 0.2, MinReach 4,
-%   NullPct 99, LowPct 90, MergeDist 4, RimWidth 6, AheadClearFrac 0.5
+%   z-scored per scale and the maximum over scales is used), Step 2, AngleTol 15 (deg), SeedAngleTol 60, MaxDev 90,
+%   MaxGap 10, MinLen 6, MaxLen 400, BumpRadius 12, BoundaryStep 3,
+%   SeedMinSep 8, BaseMinSep 8, ReachFrac 0, MinReach 5, BodyCross 30,
+%   NullPct 99, LowPct 90, MergeDist 4, RimWidth 6, AheadClearFrac 0
 %   (0 = off), CrossDist 2
 % filo(k): basePos [x y], tipPos, path (N x 2, base -> tip), L (px, arc
 %   length), ang (rad, base -> tip), score (mean contrast / thrHi),
@@ -76,11 +77,12 @@ SC   = gf(p,'Scales',[6 3; 12 4; 20 6]);   % rows: [LookAhead SideOffset] (px), 
 eMrg = gf(p,'EdgeMargin',2);
 LA   = max(SC(:,1)); sw = max(SC(:,2));
 st   = gf(p,'Step',2);          aTol = gf(p,'AngleTol',15);   sTol = gf(p,'SeedAngleTol',60);
-mDev = gf(p,'MaxDev',40);       mGap = gf(p,'MaxGap',10);     minL = gf(p,'MinLen',6);
-maxL = gf(p,'MaxLen',200);      Rb   = gf(p,'BumpRadius',12); bStep = gf(p,'BoundaryStep',3);
-sSep = gf(p,'SeedMinSep',8);    bSep = gf(p,'BaseMinSep',8);  rFrac = gf(p,'ReachFrac',0.2); minReach = gf(p,'MinReach',4);
+mDev = gf(p,'MaxDev',90);       mGap = gf(p,'MaxGap',10);     minL = gf(p,'MinLen',6);
+maxL = gf(p,'MaxLen',400);      Rb   = gf(p,'BumpRadius',12); bStep = gf(p,'BoundaryStep',3);
+sSep = gf(p,'SeedMinSep',8);    bSep = gf(p,'BaseMinSep',8);  rFrac = gf(p,'ReachFrac',0); minReach = gf(p,'MinReach',5);
 pHi  = gf(p,'NullPct',99);      pLo  = gf(p,'LowPct',90);     mrg = gf(p,'MergeDist',4);
-rimW = gf(p,'RimWidth',6);      aheadF = gf(p,'AheadClearFrac',0.5);  xDist = gf(p,'CrossDist',2);
+rimW = gf(p,'RimWidth',6);      aheadF = gf(p,'AheadClearFrac',0);  xDist = gf(p,'CrossDist',2);
+bCross = gf(p,'BodyCross',30);
 
 filo = struct('basePos',{},'tipPos',{},'path',{},'L',{},'ang',{},'score',{},'fracSignal',{},'seedType',{});
 dbg = struct('thrHi',NaN,'thrLo',NaN,'seeds',zeros(0,2),'nullN',0,'scales',[],'zfun',[],'steerable',false);
@@ -218,7 +220,7 @@ dbg.seeds = seeds;
 angT = deg2rad(-aTol:5:aTol);
 for q = 1:size(seeds,1)
     pos = seeds(q,:); d0 = sdir(q); d = d0;
-    path = pos; lastSigN = 1; gap = 0; len = 0; cs = []; nSig = 0; nStep = 0;
+    path = pos; lastSigN = 1; gap = 0; len = 0; cs = []; nSig = 0; nStep = 0; bodyRun = 0;
     while len < maxL
         ac = d + angT;
         ac = ac(abs(atan2(sin(ac-d0), cos(ac-d0))) <= deg2rad(mDev));
@@ -231,8 +233,16 @@ for q = 1:size(seeds,1)
         nStep = nStep + 1;
         if best >= thrHi
             d = atan2(0.6*sin(d)+0.4*sin(ba), 0.6*cos(d)+0.4*cos(ba));
-            gap = 0; nSig = nSig + 1; cs(end+1) = best; %#ok<AGROW>
+            gap = 0; bodyRun = 0; nSig = nSig + 1; cs(end+1) = best; %#ok<AGROW>
+        elseif len > 6 && dOut(min(max(round(pos(2)),1),H), min(max(round(pos(1)),1),W)) <= eMrg + 1
+            % on or under the cell (no evidence is defined there): a filopodium
+            % lying along the cell can pass over a lobe of it. Coast straight
+            % for up to BodyCross px; the trace survives only if signal resumes
+            % on the other side (otherwise the tip stays before the cell).
+            bodyRun = bodyRun + st;
+            if bodyRun > bCross, break; end
         else
+            bodyRun = 0;
             gap = gap + st;
             if gap > mGap, break; end
         end
@@ -240,9 +250,9 @@ for q = 1:size(seeds,1)
         ixp = round(pos(1)); iyp = round(pos(2));
         if ixp < 2 || iyp < 2 || ixp > W-1 || iyp > H-1, break; end
         len = len + st;
-        if len > 6 && body(iyp,ixp), break; end                 % ran back into the cell
+        if ~useSteer && len > 6 && body(iyp,ixp), break; end    % raw contrast is defined inside the cell: stop there
         path(end+1,:) = pos; %#ok<AGROW>
-        if gap == 0, lastSigN = size(path,1); end
+        if best >= thrHi, lastSigN = size(path,1); end
     end
     if lastSigN < 2, continue; end
     path = path(1:lastSigN,:);
@@ -264,8 +274,10 @@ for q = 1:size(seeds,1)
     path = [path; ext];
     Lp = sum(hypot(diff(path(:,1)), diff(path(:,2))));
     if Lp < minL || isempty(cs), continue; end
-    reach = dOut(min(max(round(path(end,2)),1),H), min(max(round(path(end,1)),1),W));
-    if reach < max(minReach, rFrac*Lp), continue; end        % hugs the cell edge
+    % reach = largest distance from the cell anywhere along the trace (not at
+    % the tip: a filopodium lying alongside the cell is still a filopodium)
+    reach = max(dOut(sub2ind([H W], min(max(round(path(:,2)),1),H), min(max(round(path(:,1)),1),W))));
+    if reach < max(minReach, rFrac*Lp), continue; end        % never leaves the rim
     % concavity bridge: a trace whose continuation beyond the tip runs into
     % the cell within max(MaxGap, AheadClearFrac*L) px is crossing a notch
     % between two lobes of the cell, not leaving it
