@@ -110,8 +110,12 @@ if useSteer
         wRim = cos(T - an).^2;
         R(rim) = R(rim).*wRim(rim);
     end
-    Ra = R.*cos(2*T); Rb2 = R.*sin(2*T);
-    rawf = @(pos, ang, LAq, swq) steerLine(R, Ra, Rb2, pos, ang, LAq);
+    % interpolants built once per frame (far faster than interp2 on the full
+    % image at every call); queried as F(y, x), NaN outside the image
+    FR  = griddedInterpolant(R,            'linear', 'none');
+    FRa = griddedInterpolant(R.*cos(2*T),  'linear', 'none');
+    FRb = griddedInterpolant(R.*sin(2*T),  'linear', 'none');
+    rawf = @(pos, ang, LAq, swq) steerLine(FR, FRa, FRb, pos, ang, LAq);
     seedOff = eMrg + 1;
 else
     rawf = @(pos, ang, LAq, swq) lineContrast(I, pos, ang, LAq, swq);
@@ -369,15 +373,15 @@ vr = interp2(I, X + sw*dy, Y - sw*dx, 'linear', NaN);
 c = mean(vc,1) - max(mean(vl,1), mean(vr,1));
 end
 
-function c = steerLine(R, Ra, Rb, pos, ang, LA)
+function c = steerLine(FR, FRa, FRb, pos, ang, LA)
 % oriented steerable evidence: mean over the next LA px of R*cos^2(theta-ang),
 % for each direction in ang (1 x K)
 ang = ang(:)';
 t = (1:LA)';
 X = pos(1) + t*cos(ang);  Y = pos(2) + t*sin(ang);       % LA x K
-r  = interp2(R,  X, Y, 'linear', NaN);
-ra = interp2(Ra, X, Y, 'linear', NaN);
-rb = interp2(Rb, X, Y, 'linear', NaN);
+r  = FR(Y, X);
+ra = FRa(Y, X);
+rb = FRb(Y, X);
 c = mean(0.5*(r + ra.*cos(2*ang) + rb.*sin(2*ang)), 1);
 end
 

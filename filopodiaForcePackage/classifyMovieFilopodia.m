@@ -452,15 +452,25 @@ if needImg
 end
 morphInfo = cell(1,nF);
 fprintf('Morph source: detecting filopodia in %d frames...\n', nF);
+% progress bar with estimated time remaining (updated on the client as the
+% parfor workers finish frames)
+morphProgress('start', nF);
+dq = parallel.pool.DataQueue;
+afterEach(dq, @(~) morphProgress('tick', nF));
 parfor t = 1:nF
     fn = fullfile(segOutDir, sprintf('filoSeg_frame_%04d.mat', t));
-    if exist(fn,'file') ~= 2, continue; end
-    s = loadSegForMorph(fn);
-    if isempty(s.bodyMask), continue; end
-    if ~needImg && (isempty(s.res) || isempty(s.theta)), continue; end   % P1 output without the steerable maps
-    if needImg, im = imgs{t}; else, im = double(s.res); end   % placeholder: not used in steerable mode
-    morphInfo{t} = detectFilopodiaMorph(im, s.bodyMask, mp, s.res, s.theta);
+    fm = [];
+    if exist(fn,'file') == 2
+        s = loadSegForMorph(fn);
+        if ~isempty(s.bodyMask) && (needImg || (~isempty(s.res) && ~isempty(s.theta)))
+            if needImg, im = imgs{t}; else, im = double(s.res); end   % placeholder: not used in steerable mode
+            fm = detectFilopodiaMorph(im, s.bodyMask, mp, s.res, s.theta);
+        end
+    end
+    morphInfo{t} = fm;
+    send(dq, 1);
 end
+morphProgress('done', nF);
 nPer = cellfun(@numel, morphInfo);
 fprintf('  %d filopodia per frame (median; range %d to %d).\n', round(median(nPer)), min(nPer), max(nPer));
 
@@ -503,6 +513,33 @@ for i = 1:nT
     trk(i).trackId = i; trk(i).frames = frm{i}; trk(i).featIdx = fidx{i}; trk(i).pos = pos; trk(i).dist = dist;
 end
 fprintf('  linked into %d filopodium tracks (median length %d frames).\n', nT, round(median(cellfun(@numel, frm))));
+end
+
+function morphProgress(action, N)
+% waitbar + command-window line with elapsed and estimated remaining time
+persistent c t0 h lastPrint
+switch action
+    case 'start'
+        c = 0; t0 = tic; lastPrint = 0;
+        try, h = waitbar(0, sprintf('Morph filopodia detection: 0 / %d frames', N), 'Name', 'Filopodia P4 (morph)'); catch, h = []; end
+    case 'tick'
+        if isempty(c), return; end
+        c = c + 1;
+        el = toc(t0); rem = el/c*(N - c);
+        msg = sprintf('Morph filopodia detection: %d / %d frames, elapsed %s, about %s left', c, N, fmtTime(el), fmtTime(rem));
+        try, if ~isempty(h) && isvalid(h), waitbar(c/N, h, msg); end, catch, end
+        if el - lastPrint >= 30 || c == N, fprintf('  %s\n', msg); lastPrint = el; end
+    case 'done'
+        try, if ~isempty(h) && isvalid(h), close(h); end, catch, end
+        c = []; h = [];
+end
+end
+
+function s = fmtTime(sec)
+sec = max(0, round(sec));
+if sec >= 3600, s = sprintf('%d h %02d min', floor(sec/3600), floor(mod(sec,3600)/60));
+elseif sec >= 60, s = sprintf('%d min %02d s', floor(sec/60), mod(sec,60));
+else, s = sprintf('%d s', sec); end
 end
 
 function s = loadSegForMorph(fn)
