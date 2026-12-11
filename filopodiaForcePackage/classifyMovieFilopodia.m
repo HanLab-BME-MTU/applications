@@ -42,6 +42,13 @@ if all(ismember({'tipSource','morphInfo'}, dv))
     Sm = load(detFile,'tipSource','morphInfo');
     isMorph = strcmp(Sm.tipSource,'morph'); morphInfo = Sm.morphInfo;
 end
+% source of shaft adhesions: all tracked adhesions, or (morph mode, where only
+% tips are tracked) the talin puncta P2 detected alongside
+shaftSrc = adhesionInfo;
+if isMorph
+    shaftSrc = {};
+    if ismember('punctaInfo', dv), Sp = load(detFile,'punctaInfo'); shaftSrc = Sp.punctaInfo; end
+end
 
 trkFile = trkProc.outFilePaths_{1,iChan};
 if isempty(trkFile)||exist(trkFile,'file')~=2, trkFile = fullfile(trkProc.funParams_.OutputDirectory,'filoTracks.mat'); end
@@ -116,10 +123,10 @@ tipIdx = find(tipEligible);
 tipTracks = adhesionTracks(tipIdx);
 
 %% adhesionInfo coverage (P2 may cover fewer frames than the movie)
-nAdhF = numel(adhesionInfo);
+nAdhF = numel(shaftSrc);
 if nAdhF < nF
     warning('FilopodiaClassification:frameMismatch', ...
-        'adhesionInfo has %d frames but movie has %d; using %d.', nAdhF, nF, nAdhF);
+        'adhesion list has %d frames but movie has %d; using %d.', nAdhF, nF, nAdhF);
 end
 
 %% PASS A: per-frame shaft tracing (shared with the preview)
@@ -181,9 +188,8 @@ end
 %      next frame is the previous base snapped to the nearest cell-edge pixel
 %      of that frame (search radius 3*BaseJumpTol). The base therefore moves
 %      only as the edge itself moves and can never jump to another site.
-%   3. SHAFT: a ridge-traced (curved) path is kept only in tracks that are
-%      mostly ridge-traced and only if it ends within BaseJumpTol of the
-%      persistent base; every other frame gets a straight shaft tip -> base.
+%   3. SHAFT: consistent shape over the whole life (all curved or all
+%      straight), see CONSISTENT SHAPE below.
 bTol   = getfielddef(p,'BaseJumpTol',6);
 rFrac  = getfielddef(p,'RidgeTrackFrac',0.5);
 maxLen = getfielddef(p,'MaxShaftLen',200);
@@ -201,7 +207,6 @@ for f = 1:nTip
     med = median(B(D(cand(1),:) <= bTol, :), 1);
     [~,ii] = min(hypot(B(cand,1)-med(1), B(cand,2)-med(2)));
     seedQ = cand(ii); jSeed = okj(seedQ);
-    ridgeTrack = mean(ismember({T(okj).mode},{'ridge','morph'})) >= rFrac;
     nAll = numel(T);
     baseJ = nan(nAll,2); baseJ(jSeed,:) = B(seedQ,:);
     order = [jSeed+1:nAll, jSeed-1:-1:1];
@@ -211,16 +216,28 @@ for f = 1:nTip
         if t<1 || t>nF || isempty(bodyByFrame{t}), baseJ(j,:) = prev; continue; end
         baseJ(j,:) = snapToEdge(prev, bodyByFrame{t}, 3*bTol);
     end
+    % CONSISTENT SHAPE: a filopodium is either curved in every frame or
+    % straight in every frame. goodJ = frames with a curved (ridge/morph) path
+    % that ends at the persistent base. If they are at least RidgeTrackFrac of
+    % the traced frames the track is CURVED: those frames keep their path and
+    % every other frame borrows the path of the nearest good frame, refitted
+    % (rotation + scaling) to its own tip and base. Otherwise the track is
+    % STRAIGHT: every frame is the segment tip -> base.
+    goodJ = false(nAll,1);
+    for j = 1:nAll
+        if T(j).ok && any(strcmp(T(j).mode,{'ridge','morph'})) && size(T(j).path,1) >= 2
+            goodJ(j) = hypot(T(j).path(end,1)-baseJ(j,1), T(j).path(end,2)-baseJ(j,2)) <= bTol;
+        end
+    end
+    curvedTrack = nnz(goodJ) >= max(1, rFrac*n);
+    jGood = find(goodJ);
     for j = 1:nAll
         t = tipTracks(f).frames(j);
         if t<1 || t>nF || isempty(bodyByFrame{t}), continue; end
         bs = baseJ(j,:);
         x0 = double(tipTracks(f).pos(j,1)); y0 = double(tipTracks(f).pos(j,2));
-        if T(j).ok
-            dev = hypot(T(j).path(end,1)-bs(1), T(j).path(end,2)-bs(2));
-            if dev <= bTol && (j == jSeed || (ridgeTrack && any(strcmp(T(j).mode,{'ridge','morph'})))), continue; end
-            if dev > bTol, nRebased = nRebased + 1; end
-        end
+        if curvedTrack && goodJ(j), continue; end
+        if T(j).ok && hypot(T(j).path(end,1)-bs(1), T(j).path(end,2)-bs(2)) > bTol, nRebased = nRebased + 1; end
         Lb = hypot(bs(1)-x0, bs(2)-y0);
         [Hb,Wb] = size(bodyByFrame{t});
         tipIn = bodyByFrame{t}(min(max(round(y0),1),Hb), min(max(round(x0),1),Wb));
@@ -228,8 +245,19 @@ for f = 1:nTip
             tr1{f}(j).ok = false; tr1{f}(j).path = []; tr1{f}(j).L = NaN; tr1{f}(j).mode = 'none';
             continue;
         end
-        tr1{f}(j).ok = true; tr1{f}(j).path = [x0 y0; bs];
-        tr1{f}(j).L = Lb; tr1{f}(j).ang = atan2(bs(2)-y0, bs(1)-x0); tr1{f}(j).mode = 'anchored';
+        Pn = [x0 y0; bs]; md = 'anchored';
+        if curvedTrack
+            [~,ii] = min(abs(jGood - j));
+            Pr = double(T(jGood(ii)).path);
+            zr = complex(Pr(:,1)-Pr(1,1), Pr(:,2)-Pr(1,2));
+            if abs(zr(end)) >= 1
+                zn = zr * (complex(bs(1)-x0, bs(2)-y0) / zr(end));     % tip -> tip, base -> base
+                Pn = [x0 + real(zn), y0 + imag(zn)]; md = 'fitted';
+            end
+        end
+        tr1{f}(j).ok = true; tr1{f}(j).path = Pn;
+        tr1{f}(j).L = sum(hypot(diff(Pn(:,1)), diff(Pn(:,2))));
+        tr1{f}(j).ang = atan2(bs(2)-y0, bs(1)-x0); tr1{f}(j).mode = md;
     end
 end
 fprintf('Persistent base: %d filopodium-frames re-attached to their track''s base.\n', nRebased);
@@ -357,8 +385,8 @@ for ff = 1:numel(accIdx)
         posByFrame.tip{t}(end+1,:)  = [x0 y0];
         posByFrame.base{t}(end+1,:) = baseP{f}(j,:);
         shaftByFrame{t} = [shaftByFrame{t}; P; nan(1,2)];
-        if t <= nAdhF && ~isempty(adhesionInfo{t})
-            adh = adhesionInfo{t};
+        if t <= nAdhF && ~isempty(shaftSrc{t})
+            adh = shaftSrc{t};
             if ~isstruct(adh) || ~isfield(adh,'pos') || ~isfield(adh,'dist')
                 error('FilopodiaClassification:badAdhesionInfo', ...
                     'adhesionInfo{%d} is class %s size %s (expected struct array with pos, dist)', ...
@@ -379,7 +407,7 @@ for ff = 1:numel(accIdx)
                 error('FilopodiaClassification:sizeMismatch', ...
                     ['shaft adhesion sizes: frame %d filopodium %d: Af %s, d %s, sp %s, dAf %s, di %s, ' ...
                      'path %s, adhesionInfo struct %s'], t, f, mat2str(size(Af)), mat2str(size(d)), ...
-                    mat2str(size(sp)), mat2str(size(dAf)), mat2str(size(di)), mat2str(size(P)), mat2str(size(adhesionInfo{t})));
+                    mat2str(size(sp)), mat2str(size(dAf)), mat2str(size(di)), mat2str(size(P)), mat2str(size(shaftSrc{t})));
             end
             onl = (d<band) & (sp>1) & (sp<Lf(j)) & (dAf<di);
             posByFrame.shaft{t} = [posByFrame.shaft{t}; Af(onl,:)];

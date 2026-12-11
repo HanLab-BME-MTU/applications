@@ -177,7 +177,8 @@ if isempty(tipXY)
     ud.ax.XTick=[]; ud.ax.YTick=[]; return;
 end
 
-filo = classifyFilopodiaPreviewFrame(tipXY, seg, p);
+fm = loadMorphAtFrame(ud.MD, iChan, fr);        % non-empty only if P2 ran in morph mode
+filo = classifyFilopodiaPreviewFrame(tipXY, seg, p, fm);
 cmap = lines(7); nAcc=0; nRej=0; nMrg=0;
 for f = 1:numel(filo)
     tp = filo(f).tipPos;
@@ -198,6 +199,24 @@ end
 hold(ud.ax,'off');
 title(ud.ax, sprintf('frame %d   traced=%d   merged=%d (x)   rejected=%d   (live preview)', fr, nAcc, nMrg, nRej));
 ud.ax.XTick=[]; ud.ax.YTick=[];
+end
+
+% ===================================================================
+function fm = loadMorphAtFrame(MD, iChan, fr)
+% P2 morph-mode filopodia of this frame ([] if P2 ran in another mode)
+fm = [];
+try
+    ip = MD.getProcessIndex('FilopodiaDetectionProcess',1,0);
+    if isempty(ip), return; end
+    pr = MD.processes_{ip};
+    f = pr.outFilePaths_{1,iChan};
+    if isempty(f)||exist(f,'file')~=2, f = fullfile(pr.funParams_.OutputDirectory,'filoDetection.mat'); end
+    if exist(f,'file')~=2, return; end
+    if ~all(ismember({'tipSource','morphInfo'}, who('-file', f))), return; end
+    S = load(f,'tipSource','morphInfo');
+    if strcmp(S.tipSource,'morph') && fr <= numel(S.morphInfo), fm = S.morphInfo{fr}; end
+catch
+end
 end
 
 % ===================================================================
