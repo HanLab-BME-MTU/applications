@@ -7,9 +7,10 @@ function [filo, dbg] = detectFilopodiaMorph(img, bodyMask, p)
 %
 % METHOD
 %  1. SHAFT EVIDENCE. For a point and a direction, the contrast is the mean
-%     intensity over the next LookAhead px along the direction minus the mean
-%     of two parallel lines SideOffset px to either side (a line filter that
-%     ignores uniform background and broad gradients).
+%     intensity over the next LookAhead px along the direction minus the
+%     BRIGHTER of two parallel lines SideOffset px to either side. A real
+%     shaft is brighter than both sides; the blurred rim of the cell body is
+%     brighter than only one, so traces cannot run along the cell edge.
 %  2. NULL. The same contrast at random points and directions in the
 %     background (far from the cell) gives the noise distribution. Its
 %     NullPct percentile (99) is the detection threshold thrHi and its LowPct
@@ -27,12 +28,16 @@ function [filo, dbg] = detectFilopodiaMorph(img, bodyMask, p)
 %     below thrHi the trace coasts straight for up to MaxGap px (dim stretch,
 %     or a gap before a tip punctum); the tip is the end of the last stretch
 %     with significant signal.
-%  5. Keep traces of length >= MinLen; merge duplicates (tips closer than
-%     MergeDist: the longer one stays).
+%  5. Keep traces of length >= MinLen whose tip is at least
+%     max(MinReach, ReachFrac*L) away from the body (drops traces that hug
+%     the edge). NO BRANCHES: traces are ranked by evidence (score x L); one
+%     that starts within BaseMinSep of a better trace's base, shares more
+%     than 30% of its path with it, or ends at the same tip is removed.
 %
 % p fields (px unless noted; all optional): SmoothSigma 1, LookAhead 6,
-%   SideOffset 4, Step 2, AngleTol 20 (deg), SeedAngleTol 30, MaxDev 60,
+%   SideOffset 3, Step 2, AngleTol 15 (deg), SeedAngleTol 60, MaxDev 40,
 %   MaxGap 10, MinLen 6, MaxLen 200, BumpRadius 12, BoundaryStep 3,
+%   SeedMinSep 8, BaseMinSep 8, ReachFrac 0.2, MinReach 4,
 %   NullPct 99, LowPct 90, MergeDist 4
 % filo(k): basePos [x y], tipPos, path (N x 2, base -> tip), L (px, arc
 %   length), ang (rad, base -> tip), score (mean contrast / thrHi),
@@ -41,10 +46,11 @@ function [filo, dbg] = detectFilopodiaMorph(img, bodyMask, p)
 % Sangyoon J. Han / 2026
 
 if nargin < 3, p = struct(); end
-sg   = gf(p,'SmoothSigma',1);   LA   = gf(p,'LookAhead',6);   sw = gf(p,'SideOffset',4);
-st   = gf(p,'Step',2);          aTol = gf(p,'AngleTol',20);   sTol = gf(p,'SeedAngleTol',30);
-mDev = gf(p,'MaxDev',60);       mGap = gf(p,'MaxGap',10);     minL = gf(p,'MinLen',6);
+sg   = gf(p,'SmoothSigma',1);   LA   = gf(p,'LookAhead',6);   sw = gf(p,'SideOffset',3);
+st   = gf(p,'Step',2);          aTol = gf(p,'AngleTol',15);   sTol = gf(p,'SeedAngleTol',60);
+mDev = gf(p,'MaxDev',40);       mGap = gf(p,'MaxGap',10);     minL = gf(p,'MinLen',6);
 maxL = gf(p,'MaxLen',200);      Rb   = gf(p,'BumpRadius',12); bStep = gf(p,'BoundaryStep',3);
+sSep = gf(p,'SeedMinSep',8);    bSep = gf(p,'BaseMinSep',8);  rFrac = gf(p,'ReachFrac',0.2); minReach = gf(p,'MinReach',4);
 pHi  = gf(p,'NullPct',99);      pLo  = gf(p,'LowPct',90);     mrg = gf(p,'MergeDist',4);
 
 filo = struct('basePos',{},'tipPos',{},'path',{},'L',{},'ang',{},'score',{},'fracSignal',{},'seedType',{});
@@ -114,17 +120,15 @@ for b = 1:numel(B)
         if x<=2 || y<=2 || x>=W-1 || y>=H-1, continue; end     % body cut by the image border
         a0 = atan2(gy(y,x), gx(y,x));
         p0 = [x y] + 2*[cos(a0) sin(a0)];
-        best = -Inf; ba = a0;
-        for a = a0 + angS
-            cv = lineContrast(I, p0, a, LA, sw);
-            if cv > best, best = cv; ba = a; end
-        end
-        cB(q) = best; aB(q) = ba;
+        cv = lineContrast(I, p0, a0 + angS, LA, sw);
+        [best,kb] = max(cv);
+        if isfinite(best), cB(q) = best; aB(q) = a0 + angS(kb); end
     end
     % local maxima along the boundary (circular), above thrHi
     for q = 1:nI
         if ~(cB(q) >= thrHi), continue; end
-        nbh = mod((q-2:q+2)-1, nI) + 1;
+        hw = max(1, ceil(sSep/bStep));
+        nbh = mod((q-hw:q+hw)-1, nI) + 1;
         if cB(q) >= max(cB(nbh))
             seeds(end+1,:) = [bb(idx(q),2) bb(idx(q),1)]; sdir(end+1,1) = aB(q); %#ok<AGROW>
             stype{end+1,1} = 'edge'; sval(end+1,1) = cB(q); %#ok<AGROW>
@@ -146,11 +150,13 @@ for q = 1:size(seeds,1)
     pos = seeds(q,:); d0 = sdir(q); d = d0;
     path = pos; lastSigN = 1; gap = 0; len = 0; cs = []; nSig = 0; nStep = 0;
     while len < maxL
+        ac = d + angT;
+        ac = ac(abs(atan2(sin(ac-d0), cos(ac-d0))) <= deg2rad(mDev));
         best = -Inf; ba = d;
-        for a = d + angT
-            if abs(atan2(sin(a-d0), cos(a-d0))) > deg2rad(mDev), continue; end
-            cv = lineContrast(I, pos, a, LA, sw);
-            if cv > best, best = cv; ba = a; end
+        if ~isempty(ac)
+            cv = lineContrast(I, pos, ac, LA, sw);
+            [bv,kb] = max(cv);
+            if isfinite(bv), best = bv; ba = ac(kb); end
         end
         nStep = nStep + 1;
         if best >= thrHi
@@ -180,6 +186,8 @@ for q = 1:size(seeds,1)
     end
     Lp = sum(hypot(diff(path(:,1)), diff(path(:,2))));
     if Lp < minL || isempty(cs), continue; end
+    reach = dOut(min(max(round(path(end,2)),1),H), min(max(round(path(end,1)),1),W));
+    if reach < max(minReach, rFrac*Lp), continue; end        % hugs the cell edge
     k = numel(filo) + 1;
     filo(k).basePos = path(1,:); filo(k).tipPos = path(end,:); filo(k).path = path;
     filo(k).L = Lp; filo(k).ang = atan2(path(end,2)-path(1,2), path(end,1)-path(1,1));
@@ -187,13 +195,22 @@ for q = 1:size(seeds,1)
     filo(k).seedType = stype{q};
 end
 
-% ---- 5. merge duplicates (same tip): keep the longer
+% ---- 5. no branches / duplicates: rank by evidence, drop traces that share a
+% base, a trunk or a tip with a better one
 if numel(filo) > 1
-    [~,o] = sort([filo.L],'descend'); filo = filo(o);
-    T = cat(1, filo.tipPos); keep = true(numel(filo),1);
+    [~,o] = sort([filo.score].*[filo.L],'descend'); filo = filo(o);
+    keep = true(numel(filo),1);
     for a = 2:numel(filo)
-        d = hypot(T(1:a-1,1)-T(a,1), T(1:a-1,2)-T(a,2));
-        if any(d(keep(1:a-1)) < mrg), keep(a) = false; end
+        Pa = filo(a).path;
+        for b = find(keep(1:a-1))'
+            Pb = filo(b).path;
+            if hypot(filo(a).basePos(1)-filo(b).basePos(1), filo(a).basePos(2)-filo(b).basePos(2)) < bSep ...
+                    || hypot(filo(a).tipPos(1)-filo(b).tipPos(1), filo(a).tipPos(2)-filo(b).tipPos(2)) < mrg
+                keep(a) = false; break;
+            end
+            D = hypot(Pa(:,1) - Pb(:,1)', Pa(:,2) - Pb(:,2)');
+            if mean(min(D,[],2) < 3) > 0.3, keep(a) = false; break; end
+        end
     end
     filo = filo(keep);
 end
@@ -201,15 +218,17 @@ end
 
 % ===================================================================
 function c = lineContrast(I, pos, ang, LA, sw)
-% mean along the next LA px in direction ang minus the mean of two parallel
-% side lines at +/- sw px. NaN if any line leaves the image.
-t = (1:LA)';
+% For each direction in ang (1 x K): mean along the next LA px minus the
+% BRIGHTER of two parallel side lines at +/- sw px. c is 1 x K; NaN where a
+% line leaves the image.
+ang = ang(:)';                       % 1 x K
+t = (1:LA)';                         % LA x 1
 dx = cos(ang); dy = sin(ang);
-X = pos(1) + t*dx; Y = pos(2) + t*dy;
-Xs = [X; X - sw*dy; X + sw*dy];
-Ys = [Y; Y + sw*dx; Y - sw*dx];
-v = interp2(I, Xs, Ys, 'linear', NaN);
-c = mean(v(1:LA)) - 0.5*(mean(v(LA+1:2*LA)) + mean(v(2*LA+1:3*LA)));
+X = pos(1) + t*dx;  Y = pos(2) + t*dy;          % LA x K
+vc = interp2(I, X, Y, 'linear', NaN);
+vl = interp2(I, X - sw*dy, Y + sw*dx, 'linear', NaN);
+vr = interp2(I, X + sw*dy, Y - sw*dx, 'linear', NaN);
+c = mean(vc,1) - max(mean(vl,1), mean(vr,1));
 end
 
 function v = gf(s,n,d), if isfield(s,n)&&~isempty(s.(n)), v=s.(n); else, v=d; end, end
