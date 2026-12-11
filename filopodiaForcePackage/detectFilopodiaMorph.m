@@ -34,19 +34,22 @@ function [filo, dbg] = detectFilopodiaMorph(img, bodyMask, p)
 %     that starts within BaseMinSep of a better trace's base, shares more
 %     than 30% of its path with it, or ends at the same tip is removed.
 %
-% p fields (px unless noted; all optional): SmoothSigma 1, LookAhead 6,
-%   SideOffset 3, Step 2, AngleTol 15 (deg), SeedAngleTol 60, MaxDev 40,
+% p fields (px unless noted; all optional): SmoothSigma 1,
+%   Scales [6 3; 12 4; 20 6] (rows [LookAhead SideOffset]; the contrast is
+%   z-scored per scale and the maximum over scales is used), Step 2, AngleTol 15 (deg), SeedAngleTol 60, MaxDev 40,
 %   MaxGap 10, MinLen 6, MaxLen 200, BumpRadius 12, BoundaryStep 3,
 %   SeedMinSep 8, BaseMinSep 8, ReachFrac 0.2, MinReach 4,
 %   NullPct 99, LowPct 90, MergeDist 4
 % filo(k): basePos [x y], tipPos, path (N x 2, base -> tip), L (px, arc
 %   length), ang (rad, base -> tip), score (mean contrast / thrHi),
 %   fracSignal (fraction of steps above thrHi), seedType ('bump'|'edge')
-% dbg: thrHi, thrLo, seeds (n x 2), nullN
+% dbg: thrHi, thrLo (z units), seeds (n x 2), nullN, scales, zfun
 % Sangyoon J. Han / 2026
 
 if nargin < 3, p = struct(); end
-sg   = gf(p,'SmoothSigma',1);   LA   = gf(p,'LookAhead',6);   sw = gf(p,'SideOffset',3);
+sg   = gf(p,'SmoothSigma',1);
+SC   = gf(p,'Scales',[6 3; 12 4; 20 6]);   % rows: [LookAhead SideOffset] (px), fine -> coarse
+LA   = max(SC(:,1)); sw = max(SC(:,2));
 st   = gf(p,'Step',2);          aTol = gf(p,'AngleTol',15);   sTol = gf(p,'SeedAngleTol',60);
 mDev = gf(p,'MaxDev',40);       mGap = gf(p,'MaxGap',10);     minL = gf(p,'MinLen',6);
 maxL = gf(p,'MaxLen',200);      Rb   = gf(p,'BumpRadius',12); bStep = gf(p,'BoundaryStep',3);
@@ -54,7 +57,7 @@ sSep = gf(p,'SeedMinSep',8);    bSep = gf(p,'BaseMinSep',8);  rFrac = gf(p,'Reac
 pHi  = gf(p,'NullPct',99);      pLo  = gf(p,'LowPct',90);     mrg = gf(p,'MergeDist',4);
 
 filo = struct('basePos',{},'tipPos',{},'path',{},'L',{},'ang',{},'score',{},'fracSignal',{},'seedType',{});
-dbg = struct('thrHi',NaN,'thrLo',NaN,'seeds',zeros(0,2),'nullN',0);
+dbg = struct('thrHi',NaN,'thrLo',NaN,'seeds',zeros(0,2),'nullN',0,'scales',[],'zfun',[]);
 img = double(img); body = logical(bodyMask);
 if ~any(body(:)), return; end
 [H,W] = size(img);
@@ -63,7 +66,12 @@ dOut = double(bwdist(body));
 phi = imgaussfilt(dOut - double(bwdist(~body)), 2);      % > 0 outside
 [gx,gy] = gradient(phi);                                 % outward normal field
 
-% ---- 2. null distribution of the contrast in the background
+% ---- 2. null distribution in the background, per scale
+% Each scale's contrast is converted to a z-score with its own background
+% median and spread; the statistic used everywhere is the MAX z over scales
+% (narrow/short filters for sharp thin shafts, wide/long ones for faint or
+% blurred shafts). Thresholds are percentiles of that same statistic in the
+% background, so they stay calibrated whatever the scales are.
 bgIdx = find(dOut > max(30, 2*LA) & dOut < Inf);
 rng(1);                                                   % reproducible thresholds
 nN = min(4000, numel(bgIdx));
@@ -73,15 +81,31 @@ end
 if nN < 50, return; end
 pick = bgIdx(randperm(numel(bgIdx), nN));
 [py,px] = ind2sub([H W], pick);
-cn = nan(nN,1); th = 2*pi*rand(nN,1);
+th = 2*pi*rand(nN,1);
+nS = size(SC,1);
+CN = nan(nN, nS); ct = nan(nN,1);
 for k = 1:nN
-    cn(k) = lineContrast(I, [px(k) py(k)], th(k), LA, sw);
+    for q = 1:nS
+        CN(k,q) = lineContrast(I, [px(k) py(k)], th(k), SC(q,1), SC(q,2));
+    end
+    ct(k) = lineContrast(I, [px(k) py(k)], th(k), 3, SC(1,2));     % short filter for the tip end
 end
-cn = sort(cn(isfinite(cn)));
-if numel(cn) < 50, return; end
-thrHi = cn(max(1, round(pHi/100*numel(cn))));
-thrLo = cn(max(1, round(pLo/100*numel(cn))));
-dbg.thrHi = thrHi; dbg.thrLo = thrLo; dbg.nullN = numel(cn);
+mu = nan(1,nS); sd = nan(1,nS);
+for q = 1:nS
+    v = CN(isfinite(CN(:,q)),q);
+    if numel(v) < 50, return; end
+    mu(q) = median(v); sd(q) = max(1.4826*median(abs(v - mu(q))), eps);
+end
+zn = max((CN - mu)./sd, [], 2);
+zn = sort(zn(isfinite(zn)));
+if numel(zn) < 50, return; end
+thrHi = zn(max(1, round(pHi/100*numel(zn))));
+thrLo = zn(max(1, round(pLo/100*numel(zn))));
+ct = sort(ct(isfinite(ct)));
+thrTip = ct(max(1, round(pLo/100*numel(ct))));
+zfun = @(pos, ang) lineZ(I, pos, ang, SC, mu, sd);
+dbg.thrHi = thrHi; dbg.thrLo = thrLo; dbg.nullN = numel(zn);
+dbg.scales = SC; dbg.zfun = zfun;       % [zmax, zPerScale] = dbg.zfun(pos, ang)
 
 % ---- 3a. bump seeds
 seeds = zeros(0,2); sdir = zeros(0,1); stype = {}; sval = zeros(0,1);
@@ -120,7 +144,7 @@ for b = 1:numel(B)
         if x<=2 || y<=2 || x>=W-1 || y>=H-1, continue; end     % body cut by the image border
         a0 = atan2(gy(y,x), gx(y,x));
         p0 = [x y] + 2*[cos(a0) sin(a0)];
-        cv = lineContrast(I, p0, a0 + angS, LA, sw);
+        cv = zfun(p0, a0 + angS);
         [best,kb] = max(cv);
         if isfinite(best), cB(q) = best; aB(q) = a0 + angS(kb); end
     end
@@ -154,7 +178,7 @@ for q = 1:size(seeds,1)
         ac = ac(abs(atan2(sin(ac-d0), cos(ac-d0))) <= deg2rad(mDev));
         best = -Inf; ba = d;
         if ~isempty(ac)
-            cv = lineContrast(I, pos, ac, LA, sw);
+            cv = zfun(pos, ac);
             [bv,kb] = max(cv);
             if isfinite(bv), best = bv; ba = ac(kb); end
         end
@@ -176,14 +200,22 @@ for q = 1:size(seeds,1)
     end
     if lastSigN < 2, continue; end
     path = path(1:lastSigN,:);
-    % the last accepted step saw signal over the next LookAhead px: extend the
-    % tip while the short-range contrast stays above thrLo
+    % the last accepted step saw signal somewhere over its look-ahead: walk on
+    % 1 px at a time with the short filter until it fails twice in a row
+    miss = 0; ext = zeros(0,2); cur = path(end,:);
     for e = 1:LA
-        if lineContrast(I, path(end,:), d, 2, sw) < thrLo, break; end
-        nx = path(end,:) + [cos(d) sin(d)];
+        nx = cur + [cos(d) sin(d)];
         if nx(1)<2 || nx(2)<2 || nx(1)>W-1 || nx(2)>H-1, break; end
-        path(end+1,:) = nx; %#ok<AGROW>
+        if body(round(nx(2)), round(nx(1))), break; end
+        if lineContrast(I, cur, d, 3, SC(1,2)) >= thrTip
+            miss = 0; ext = [ext; nx]; %#ok<AGROW>
+        else
+            miss = miss + 1; ext = [ext; nx]; %#ok<AGROW>
+            if miss >= 2, ext = ext(1:end-2,:); break; end
+        end
+        cur = nx;
     end
+    path = [path; ext];
     Lp = sum(hypot(diff(path(:,1)), diff(path(:,2))));
     if Lp < minL || isempty(cs), continue; end
     reach = dOut(min(max(round(path(end,2)),1),H), min(max(round(path(end,1)),1),W));
@@ -229,6 +261,17 @@ vc = interp2(I, X, Y, 'linear', NaN);
 vl = interp2(I, X - sw*dy, Y + sw*dx, 'linear', NaN);
 vr = interp2(I, X + sw*dy, Y - sw*dx, 'linear', NaN);
 c = mean(vc,1) - max(mean(vl,1), mean(vr,1));
+end
+
+function [z, zs] = lineZ(I, pos, ang, SC, mu, sd)
+% max over scales of the z-scored line contrast; z is 1 x K (K directions),
+% zs is nScales x K
+K = numel(ang); nS = size(SC,1);
+zs = nan(nS, K);
+for q = 1:nS
+    zs(q,:) = (lineContrast(I, pos, ang, SC(q,1), SC(q,2)) - mu(q)) / sd(q);
+end
+z = max(zs, [], 1);
 end
 
 function v = gf(s,n,d), if isfield(s,n)&&~isempty(s.(n)), v=s.(n); else, v=d; end, end
