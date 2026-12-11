@@ -101,6 +101,10 @@ classdef FilopodiaSegmentationProcess < ImageAnalysisProcess
             funParams.HysteresisHigh    = [];
             funParams.HysteresisLow     = [];
             funParams.ProcessFrames     = [];
+            % bead-channel bleed-through removal (used by ALL steps via loadFilopodiaImage)
+            funParams.BleedCorrection   = true;   % subtract alpha * bead image from the talin image
+            funParams.BleedChannelIndex = [];     % bead channel; [] = channel of the TFM displacement step
+            funParams.BleedMaxAlpha     = 0.5;
             funParams.BatchMode         = false;
         end
     end

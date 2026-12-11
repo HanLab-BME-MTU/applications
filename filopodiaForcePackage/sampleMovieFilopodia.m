@@ -82,7 +82,7 @@ for f = 1:nFil
     nI_norm  = nan(nNorm, nfr);   % talin intensity
     for j = 1:nfr
         t = fil.frames(j);
-        img = double(movieData.channels_(iChan).loadImage(t));
+        img = loadFilopodiaImage(movieData, iChan, t);
         tip = fil.tipPos(j,:); base = fil.basePos(j,:);
         % shaft geometry: use the traced path (curved shafts) when available,
         % else the straight tip->base chord.

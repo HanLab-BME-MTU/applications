@@ -72,7 +72,7 @@ for s = 1:nF
     if ~any(body(:)), continue; end
     [H,W] = size(body);
     phi = double(bwdist(~body)) - double(bwdist(body));      % > 0 inside the cell
-    img = double(movieData.channels_(iChan).loadImage(s));
+    img = loadFilopodiaImage(movieData, iChan, s);
     bg(s) = median(img(~body)); cm(s) = mean(img(body));
 
     iP = find(oT + w == s); iM = find(oT - w == s);

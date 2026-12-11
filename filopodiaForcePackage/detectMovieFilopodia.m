@@ -60,7 +60,7 @@ nF = movieData.nFrames_;  nProc = numel(frames);
 chan = movieData.channels_(iChan);
 fprintf('Detection mode: %s.  Loading %d frames...\n', mode, nProc);
 imgs = cell(1, nProc);
-for k = 1:nProc, imgs{k} = double(chan.loadImage(frames(k))); end
+for k = 1:nProc, imgs{k} = loadFilopodiaImage(movieData, iChan, frames(k)); end   % bead bleed-through removed
 
 progressText(0, 'Filopodia detection', 'Filopodia detection');
 dq = parallel.pool.DataQueue;

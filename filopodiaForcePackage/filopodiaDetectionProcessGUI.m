@@ -133,7 +133,7 @@ end
 function doPreview(fig)
 ud = fig.UserData;
 fr = min(max(round(ud.efFrame.Value),1),ud.MD.nFrames_);
-img = double(ud.MD.channels_(ud.ddChannel.Value).loadImage(fr));
+img = loadFilopodiaImage(ud.MD, ud.ddChannel.Value, fr);
 p = collectParams(ud);
 
 bodyMask = loadBodyMask(ud.MD, fr, ud.ddChannel.Value);
@@ -180,7 +180,7 @@ end
 try
     ip = MD.getProcessIndex('FilopodiaSegmentationProcess',1,0);
     if ~isempty(ip)
-        img = double(MD.channels_(iChan).loadImage(fr));
+        img = loadFilopodiaImage(MD, iChan, fr);
         bodyMask = segmentFilopodiaBody(img, MD.processes_{ip}.funParams_);
     end
 catch

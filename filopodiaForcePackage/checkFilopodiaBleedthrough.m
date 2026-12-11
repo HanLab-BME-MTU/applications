@@ -15,11 +15,13 @@ function T = checkFilopodiaBleedthrough(mlOrPath, iChanTal, iChanBead, nSample)
 %          talin signal of the cell body above background: how bright a
 %          leaked bead is compared to the cell (values near or above the
 %          brightness of a tip punctum make beads look like filopodia tips)
+% iChanTal defaults per movie to the channel used by P1 (segmentation), else 1.
 % iChanBead defaults to the channel of the TFM displacement step, else 2.
 % Flags r > 0.3. Read-only: nothing is changed on disk.
 % Sangyoon J. Han / 2026
 
-if nargin < 2 || isempty(iChanTal),  iChanTal = 1; end
+if nargin < 2, iChanTal = []; end      % [] = per movie, from the P1 (segmentation) channel
+iChanTalIn = iChanTal;
 if nargin < 3, iChanBead = []; end
 if nargin < 4 || isempty(nSample),   nSample = 3; end
 if ischar(mlOrPath) || isstring(mlOrPath)
@@ -35,6 +37,14 @@ r = nan(nM,1); alpha = nan(nM,1); leak = nan(nM,1); beadCh = nan(nM,1); name = c
 for k = 1:nM
     MD = movies{k};
     name{k} = MD.movieDataPath_;
+    iChanTal = iChanTalIn;
+    if isempty(iChanTal)
+        iChanTal = 1;
+        is0 = MD.getProcessIndex('FilopodiaSegmentationProcess',1,0);
+        if ~isempty(is0) && isfield(MD.processes_{is0}.funParams_,'ChannelIndex') && ~isempty(MD.processes_{is0}.funParams_.ChannelIndex)
+            iChanTal = MD.processes_{is0}.funParams_.ChannelIndex(1);
+        end
+    end
     ib = iChanBead;
     if isempty(ib)
         ip = MD.getProcessIndex('DisplacementFieldCalculationProcess',1,0);
@@ -44,7 +54,11 @@ for k = 1:nM
             ib = 2;
         end
     end
-    if ib == iChanTal || ib > numel(MD.channels_), continue; end
+    if ib == iChanTal || ib > numel(MD.channels_)
+        fprintf('movie %2d: SKIPPED, talin channel %d and bead channel %d are not two different valid channels (%d channels).\n', ...
+            k, iChanTal, ib, numel(MD.channels_));
+        continue;
+    end
     beadCh(k) = ib;
     segDir = '';
     is = MD.getProcessIndex('FilopodiaSegmentationProcess',1,0);
@@ -77,8 +91,8 @@ for k = 1:nM
     end
     r(k) = mean(rr(isfinite(rr))); alpha(k) = mean(aa(isfinite(aa))); leak(k) = mean(ll(isfinite(ll)));
     flag = ''; if r(k) > 0.3, flag = '   <-- BLEED-THROUGH'; end
-    fprintf('movie %2d: bead ch %d, r = %5.2f, alpha = %6.3f, leaked bead / cell signal = %5.2f%s\n', ...
-        k, ib, r(k), alpha(k), leak(k), flag);
+    fprintf('movie %2d: talin ch %d, bead ch %d, r = %5.2f, alpha = %6.3f, leaked bead / cell signal = %5.2f%s\n', ...
+        k, iChanTal, ib, r(k), alpha(k), leak(k), flag);
 end
 T = table((1:nM)', beadCh, r, alpha, leak, name, 'VariableNames', {'movie','beadChannel','r','alpha','leakOverCell','path'});
 end
