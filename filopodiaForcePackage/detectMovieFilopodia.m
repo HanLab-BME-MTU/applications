@@ -24,6 +24,10 @@ iChan = p.ChannelIndex;
 
 % resolve detect mode
 mode = lower(p.DetectMode);
+if ~any(strcmp(mode,{'auto','all','tip'}))
+    fprintf('DetectMode ''%s'' is no longer a P2 mode (morph filopodia are now a P4 option); using ''auto''.\n', mode);
+    mode = 'auto';
+end
 if strcmp(mode,'auto'), if movieData.nFrames_ > 1, mode = 'all'; else, mode = 'tip'; end; end
 
 % locate P1 output

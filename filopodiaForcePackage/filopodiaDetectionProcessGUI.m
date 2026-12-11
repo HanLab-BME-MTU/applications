@@ -56,7 +56,9 @@ ud.ddChannel = uidropdown(sp,'Items',shortNames,'ItemsData',1:numel(chanNames),'
 ud.ddChannel.Layout.Row=r; ud.ddChannel.Layout.Column=2;
 
 r=r+1; lbl(sp,r,'Detect mode');
-ud.ddMode = uidropdown(sp,'Items',{'auto','all','tip'},'Value',gf(fp,'DetectMode','auto'));
+modeNow = lower(gf(fp,'DetectMode','auto'));
+if ~any(strcmp(modeNow,{'auto','all','tip'})), modeNow = 'auto'; end   % e.g. the removed 'morph' mode (now a P4 option)
+ud.ddMode = uidropdown(sp,'Items',{'auto','all','tip'},'Value',modeNow);
 ud.ddMode.Layout.Row=r; ud.ddMode.Layout.Column=2;
 
 r=r+1; lbl(sp,r,'PSF sigma (px)');
