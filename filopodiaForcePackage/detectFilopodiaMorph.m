@@ -1,9 +1,24 @@
-function [filo, dbg] = detectFilopodiaMorph(img, bodyMask, p)
+function [filo, dbg] = detectFilopodiaMorph(img, bodyMask, p, res, theta)
 %DETECTFILOPODIAMORPH  Morphology-based filopodia detection for one frame:
 %finds filopodia as thin lines of signal that leave the cell body, without
 %needing a bright punctum at the tip.
 %
 %   [filo, dbg] = detectFilopodiaMorph(img, bodyMask, p)
+%   [filo, dbg] = detectFilopodiaMorph(img, bodyMask, p, res, theta)
+%
+% STEERABLE MODE (res and theta given; recommended). res and theta are the P1
+% outputs of the multiscale steerable ridge filter: res = ridge strength,
+% theta = filopodium axis orientation (mod pi). The shaft evidence for a
+% point and a direction a is then the mean over the next LookAhead px of
+%       res * cos^2(theta - a)
+% i.e. ridge strength counted only where the ridge is oriented along the
+% direction being followed. (Computed as (R + A cos2a + B sin2a)/2 with
+% A = R cos2theta, B = R sin2theta, so it interpolates linearly.) The
+% response within EdgeMargin px of the body is ignored (the rim of the cell
+% gives a ridge response parallel to the edge). Everything else (null
+% calibration, seeds, tracing, no branches) is as described below, with this
+% statistic in place of the line contrast. Without res/theta the line
+% contrast of item 1 is used.
 %
 % METHOD
 %  1. SHAFT EVIDENCE. For a point and a direction, the contrast is the mean
@@ -46,9 +61,12 @@ function [filo, dbg] = detectFilopodiaMorph(img, bodyMask, p)
 % dbg: thrHi, thrLo (z units), seeds (n x 2), nullN, scales, zfun
 % Sangyoon J. Han / 2026
 
-if nargin < 3, p = struct(); end
+if nargin < 3 || isempty(p), p = struct(); end
+if nargin < 5, res = []; theta = []; end
+useSteer = ~isempty(res) && ~isempty(theta) && gf(p,'UseSteerable',true);
 sg   = gf(p,'SmoothSigma',1);
 SC   = gf(p,'Scales',[6 3; 12 4; 20 6]);   % rows: [LookAhead SideOffset] (px), fine -> coarse
+eMrg = gf(p,'EdgeMargin',2);
 LA   = max(SC(:,1)); sw = max(SC(:,2));
 st   = gf(p,'Step',2);          aTol = gf(p,'AngleTol',15);   sTol = gf(p,'SeedAngleTol',60);
 mDev = gf(p,'MaxDev',40);       mGap = gf(p,'MaxGap',10);     minL = gf(p,'MinLen',6);
@@ -57,7 +75,7 @@ sSep = gf(p,'SeedMinSep',8);    bSep = gf(p,'BaseMinSep',8);  rFrac = gf(p,'Reac
 pHi  = gf(p,'NullPct',99);      pLo  = gf(p,'LowPct',90);     mrg = gf(p,'MergeDist',4);
 
 filo = struct('basePos',{},'tipPos',{},'path',{},'L',{},'ang',{},'score',{},'fracSignal',{},'seedType',{});
-dbg = struct('thrHi',NaN,'thrLo',NaN,'seeds',zeros(0,2),'nullN',0,'scales',[],'zfun',[]);
+dbg = struct('thrHi',NaN,'thrLo',NaN,'seeds',zeros(0,2),'nullN',0,'scales',[],'zfun',[],'steerable',false);
 img = double(img); body = logical(bodyMask);
 if ~any(body(:)), return; end
 [H,W] = size(img);
@@ -65,6 +83,16 @@ I = imgaussfilt(img, max(sg, 0.01));
 dOut = double(bwdist(body));
 phi = imgaussfilt(dOut - double(bwdist(~body)), 2);      % > 0 outside
 [gx,gy] = gradient(phi);                                 % outward normal field
+if useSteer
+    R = max(double(res),0); R(dOut <= eMrg) = 0;         % ignore the body and its rim
+    T = double(theta);
+    Ra = R.*cos(2*T); Rb2 = R.*sin(2*T);
+    rawf = @(pos, ang, LAq, swq) steerLine(R, Ra, Rb2, pos, ang, LAq);
+    seedOff = eMrg + 1;
+else
+    rawf = @(pos, ang, LAq, swq) lineContrast(I, pos, ang, LAq, swq);
+    seedOff = 2;
+end
 
 % ---- 2. null distribution in the background, per scale
 % Each scale's contrast is converted to a z-score with its own background
@@ -86,9 +114,9 @@ nS = size(SC,1);
 CN = nan(nN, nS); ct = nan(nN,1);
 for k = 1:nN
     for q = 1:nS
-        CN(k,q) = lineContrast(I, [px(k) py(k)], th(k), SC(q,1), SC(q,2));
+        CN(k,q) = rawf([px(k) py(k)], th(k), SC(q,1), SC(q,2));
     end
-    ct(k) = lineContrast(I, [px(k) py(k)], th(k), 3, SC(1,2));     % short filter for the tip end
+    ct(k) = rawf([px(k) py(k)], th(k), 3, SC(1,2));     % short filter for the tip end
 end
 mu = nan(1,nS); sd = nan(1,nS);
 for q = 1:nS
@@ -103,9 +131,9 @@ thrHi = zn(max(1, round(pHi/100*numel(zn))));
 thrLo = zn(max(1, round(pLo/100*numel(zn))));
 ct = sort(ct(isfinite(ct)));
 thrTip = ct(max(1, round(pLo/100*numel(ct))));
-zfun = @(pos, ang) lineZ(I, pos, ang, SC, mu, sd);
+zfun = @(pos, ang) lineZ(rawf, pos, ang, SC, mu, sd);
 dbg.thrHi = thrHi; dbg.thrLo = thrLo; dbg.nullN = numel(zn);
-dbg.scales = SC; dbg.zfun = zfun;       % [zmax, zPerScale] = dbg.zfun(pos, ang)
+dbg.steerable = useSteer; dbg.scales = SC; dbg.zfun = zfun;       % [zmax, zPerScale] = dbg.zfun(pos, ang)
 
 % ---- 3a. bump seeds
 seeds = zeros(0,2); sdir = zeros(0,1); stype = {}; sval = zeros(0,1);
@@ -143,7 +171,7 @@ for b = 1:numel(B)
         y = bb(idx(q),1); x = bb(idx(q),2);
         if x<=2 || y<=2 || x>=W-1 || y>=H-1, continue; end     % body cut by the image border
         a0 = atan2(gy(y,x), gx(y,x));
-        p0 = [x y] + 2*[cos(a0) sin(a0)];
+        p0 = [x y] + seedOff*[cos(a0) sin(a0)];
         cv = zfun(p0, a0 + angS);
         [best,kb] = max(cv);
         if isfinite(best), cB(q) = best; aB(q) = a0 + angS(kb); end
@@ -207,7 +235,7 @@ for q = 1:size(seeds,1)
         nx = cur + [cos(d) sin(d)];
         if nx(1)<2 || nx(2)<2 || nx(1)>W-1 || nx(2)>H-1, break; end
         if body(round(nx(2)), round(nx(1))), break; end
-        if lineContrast(I, cur, d, 3, SC(1,2)) >= thrTip
+        if rawf(cur, d, 3, SC(1,2)) >= thrTip
             miss = 0; ext = [ext; nx]; %#ok<AGROW>
         else
             miss = miss + 1; ext = [ext; nx]; %#ok<AGROW>
@@ -263,13 +291,25 @@ vr = interp2(I, X + sw*dy, Y - sw*dx, 'linear', NaN);
 c = mean(vc,1) - max(mean(vl,1), mean(vr,1));
 end
 
-function [z, zs] = lineZ(I, pos, ang, SC, mu, sd)
+function c = steerLine(R, Ra, Rb, pos, ang, LA)
+% oriented steerable evidence: mean over the next LA px of R*cos^2(theta-ang),
+% for each direction in ang (1 x K)
+ang = ang(:)';
+t = (1:LA)';
+X = pos(1) + t*cos(ang);  Y = pos(2) + t*sin(ang);       % LA x K
+r  = interp2(R,  X, Y, 'linear', NaN);
+ra = interp2(Ra, X, Y, 'linear', NaN);
+rb = interp2(Rb, X, Y, 'linear', NaN);
+c = mean(0.5*(r + ra.*cos(2*ang) + rb.*sin(2*ang)), 1);
+end
+
+function [z, zs] = lineZ(rawf, pos, ang, SC, mu, sd)
 % max over scales of the z-scored line contrast; z is 1 x K (K directions),
 % zs is nScales x K
 K = numel(ang); nS = size(SC,1);
 zs = nan(nS, K);
 for q = 1:nS
-    zs(q,:) = (lineContrast(I, pos, ang, SC(q,1), SC(q,2)) - mu(q)) / sd(q);
+    zs(q,:) = (rawf(pos, ang, SC(q,1), SC(q,2)) - mu(q)) / sd(q);
 end
 z = max(zs, [], 1);
 end

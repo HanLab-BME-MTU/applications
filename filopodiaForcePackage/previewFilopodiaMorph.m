@@ -6,6 +6,7 @@ function [filo, dbg] = previewFilopodiaMorph(MD, fr, varargin)
 %   previewFilopodiaMorph(MD)                      % middle frame, defaults
 %   previewFilopodiaMorph(MD, 30)
 %   previewFilopodiaMorph(MD, 30, 'NullPct',99.5, 'MaxGap',15, 'BumpRadius',15)
+%   previewFilopodiaMorph(MD, 30, 'UseSteerable',false)   % raw line contrast instead of the P1 steerable response
 %   [filo, dbg] = previewFilopodiaMorph('/path/to/movieData.mat', 30);
 %
 % Uses the P1 channel and body mask (P1 must have been run for the frame) and
@@ -31,10 +32,13 @@ pr = MD.processes_{ip};
 iChan = pr.funParams_.ChannelIndex(1);
 fn = fullfile(pr.funParams_.OutputDirectory, sprintf('filoSeg_frame_%04d.mat', fr));
 assert(exist(fn,'file') == 2, 'P1 output for frame %d not found.', fr);
-S = load(fn,'bodyMask');
+vars = who('-file', fn);
+S = load(fn, vars{ismember(vars, {'bodyMask','res','theta'})});
+if ~isfield(S,'res'), S.res = []; end
+if ~isfield(S,'theta'), S.theta = []; end
 [img, info] = loadFilopodiaImage(MD, iChan, fr);
 
-tic; [filo, dbg] = detectFilopodiaMorph(img, S.bodyMask, p); tEl = toc;
+tic; [filo, dbg] = detectFilopodiaMorph(img, S.bodyMask, p, S.res, S.theta); tEl = toc;
 
 figure('Color','w'); ax = axes;
 lo = prctile(img(:),1); hi = prctile(img(:),99.7);
@@ -80,6 +84,7 @@ hold(ax,'off');
 nB = nnz(strcmp({filo.seedType},'bump'));
 title(ax, sprintf('frame %d: %d filopodia (%d from bumps, %d from edge scan), %d seeds, %.1f s', ...
     fr, numel(filo), nB, numel(filo)-nB, size(dbg.seeds,1), tEl), 'Interpreter','none');
+if dbg.steerable, fprintf('evidence: P1 steerable ridge response (oriented).\n'); else, fprintf('evidence: raw line contrast (no steerable output used).\n'); end
 fprintf('thrHi = %.2f, thrLo = %.2f (null n = %d); bleed-through corrected = %d (alpha %.3f)\n', ...
     dbg.thrHi, dbg.thrLo, dbg.nullN, info.corrected, info.alpha);
 if ~isempty(filo)
