@@ -82,6 +82,14 @@ for iSeg = 1:size(probe,1)-1
     if ~isempty(dbg.seeds)
         [dsd, ks] = min(hypot(dbg.seeds(:,1)-b0(1), dbg.seeds(:,2)-b0(2)));
         fprintf('nearest seed is %.1f px from the base, at (%.0f,%.0f).\n', dsd, dbg.seeds(ks,:));
+        if iSeg == 1 && isfield(dbg,'seedFate') && ~isempty(dbg.seedFate)
+            dAll = hypot(dbg.seeds(:,1)-b0(1), dbg.seeds(:,2)-b0(2));
+            fprintf('seeds within 15 px of the base (true direction %.0f deg):\n', rad2deg(a0));
+            for kk = find(dAll <= 15)'
+                fprintf('   (%.0f,%.0f) %s seed, %.1f px away, direction %.0f deg (%.0f deg off): %s\n', dbg.seeds(kk,:), dbg.seedType{kk}, dAll(kk), ...
+                    rad2deg(dbg.seedDir(kk)), rad2deg(atan2(sin(dbg.seedDir(kk)-a0), cos(dbg.seedDir(kk)-a0))), dbg.seedFate{kk});
+            end
+        end
     else
         fprintf('no seeds at all.\n');
     end

@@ -85,7 +85,7 @@ rimW = gf(p,'RimWidth',6);      aheadF = gf(p,'AheadClearFrac',0);  xDist = gf(p
 bCross = gf(p,'BodyCross',30);
 
 filo = struct('basePos',{},'tipPos',{},'path',{},'L',{},'ang',{},'score',{},'fracSignal',{},'seedType',{});
-dbg = struct('thrHi',NaN,'thrLo',NaN,'seeds',zeros(0,2),'nullN',0,'scales',[],'zfun',[],'steerable',false);
+dbg = struct('thrHi',NaN,'thrLo',NaN,'seeds',zeros(0,2),'nullN',0,'scales',[],'zfun',[],'steerable',false,'seedDir',[],'seedType',{{}},'seedFate',{{}});
 img = double(img); body = logical(bodyMask);
 if ~any(body(:)), return; end
 [H,W] = size(img);
@@ -175,6 +175,16 @@ if any(resid(:))
             [ay,ax] = ind2sub([H W], an);
             a0 = atan2(ty - mean(ay), tx - mean(ax));
         end
+        % The bump axis is only a guess (a filopodium base often makes a tiny,
+        % low bump whose axis is meaningless): take the direction with the
+        % strongest evidence within +/-90 deg of the outward normal, and keep
+        % the axis only when nothing there is significant.
+        an0 = atan2(gy(ty,tx), gx(ty,tx));
+        if ~isfinite(an0), an0 = a0; end
+        aC = an0 + deg2rad(-90:5:90);
+        cvB = zfun([tx ty] + seedOff*[cos(an0) sin(an0)], aC);
+        [bvB,kB] = max(cvB);
+        if isfinite(bvB) && bvB >= thrHi, a0 = aC(kB); end
         seeds(end+1,:) = [tx ty]; sdir(end+1,1) = a0; stype{end+1,1} = 'bump'; sval(end+1,1) = Inf; %#ok<AGROW>
     end
 end
@@ -207,14 +217,9 @@ for b = 1:numel(B)
         end
     end
 end
-% drop edge seeds that sit on a bump seed
-keepS = true(size(sdir));
-ib = find(strcmp(stype,'bump'));
-for q = find(strcmp(stype,'edge'))'
-    if ~isempty(ib) && min(hypot(seeds(ib,1)-seeds(q,1), seeds(ib,2)-seeds(q,2))) < 5, keepS(q) = false; end
-end
-seeds = seeds(keepS,:); sdir = sdir(keepS); stype = stype(keepS);
-dbg.seeds = seeds;
+% (edge seeds next to a bump seed are kept: duplicates are resolved in step 5)
+dbg.seeds = seeds; dbg.seedDir = sdir; dbg.seedType = stype;
+fate = repmat({'not traced'}, size(seeds,1), 1); seedOf = zeros(0,1);
 
 % ---- 4. trace
 angT = deg2rad(-aTol:5:aTol);
@@ -254,7 +259,7 @@ for q = 1:size(seeds,1)
         path(end+1,:) = pos; %#ok<AGROW>
         if best >= thrHi, lastSigN = size(path,1); end
     end
-    if lastSigN < 2, continue; end
+    if lastSigN < 2, fate{q} = 'no significant signal along the seed direction'; continue; end
     path = path(1:lastSigN,:);
     % the last accepted step saw signal somewhere over its look-ahead: walk on
     % 1 px at a time with the short filter until it fails twice in a row
@@ -273,11 +278,11 @@ for q = 1:size(seeds,1)
     end
     path = [path; ext];
     Lp = sum(hypot(diff(path(:,1)), diff(path(:,2))));
-    if Lp < minL || isempty(cs), continue; end
+    if Lp < minL || isempty(cs), fate{q} = sprintf('too short (%.0f px)', Lp); continue; end
     % reach = largest distance from the cell anywhere along the trace (not at
     % the tip: a filopodium lying alongside the cell is still a filopodium)
     reach = max(dOut(sub2ind([H W], min(max(round(path(:,2)),1),H), min(max(round(path(:,1)),1),W))));
-    if reach < max(minReach, rFrac*Lp), continue; end        % never leaves the rim
+    if reach < max(minReach, rFrac*Lp), fate{q} = sprintf('traced %.0f px but never more than %.1f px from the cell', Lp, reach); continue; end
     % concavity bridge: a trace whose continuation beyond the tip runs into
     % the cell within max(MaxGap, AheadClearFrac*L) px is crossing a notch
     % between two lobes of the cell, not leaving it
@@ -285,19 +290,20 @@ for q = 1:size(seeds,1)
         tA = (1:ceil(max(mGap, aheadF*Lp)))';
         xa = round(path(end,1) + tA*cos(d)); ya = round(path(end,2) + tA*sin(d));
         ok = xa >= 1 & ya >= 1 & xa <= W & ya <= H;
-        if any(body(sub2ind([H W], ya(ok), xa(ok)))), continue; end
+        if any(body(sub2ind([H W], ya(ok), xa(ok)))), fate{q} = sprintf('traced %.0f px, rejected as concavity bridge', Lp); continue; end
     end
     k = numel(filo) + 1;
     filo(k).basePos = path(1,:); filo(k).tipPos = path(end,:); filo(k).path = path;
     filo(k).L = Lp; filo(k).ang = atan2(path(end,2)-path(1,2), path(end,1)-path(1,1));
     filo(k).score = mean(cs)/thrHi; filo(k).fracSignal = nSig/max(nStep,1);
     filo(k).seedType = stype{q};
+    seedOf(k,1) = q; fate{q} = sprintf('kept (L = %.0f px)', Lp);
 end
 
 % ---- 5. no branches / duplicates: rank by evidence, drop traces that share a
 % base, a trunk or a tip with a better one
 if numel(filo) > 1
-    [~,o] = sort([filo.score].*[filo.L],'descend'); filo = filo(o);
+    [~,o] = sort([filo.score].*[filo.L],'descend'); filo = filo(o); seedOf = seedOf(o);
     keep = true(numel(filo),1);
     for a = 2:numel(filo)
         Pa = filo(a).path;
@@ -305,15 +311,20 @@ if numel(filo) > 1
             Pb = filo(b).path;
             if hypot(filo(a).basePos(1)-filo(b).basePos(1), filo(a).basePos(2)-filo(b).basePos(2)) < bSep ...
                     || hypot(filo(a).tipPos(1)-filo(b).tipPos(1), filo(a).tipPos(2)-filo(b).tipPos(2)) < mrg
-                keep(a) = false; break;
+                keep(a) = false; why = 'same base or tip as'; break;
             end
             D = hypot(Pa(:,1) - Pb(:,1)', Pa(:,2) - Pb(:,2)');
-            if mean(min(D,[],2) < 3) > 0.3, keep(a) = false; break; end
-            if min(D(:)) < xDist, keep(a) = false; break; end       % crosses or touches a better trace
+            if mean(min(D,[],2) < 3) > 0.3, keep(a) = false; why = 'overlaps'; break; end
+            if min(D(:)) < xDist, keep(a) = false; why = 'crosses'; break; end       % crosses or touches a better trace
+        end
+        if ~keep(a)
+            fate{seedOf(a)} = sprintf('traced %.0f px (score %.2f), removed: %s a better trace (L = %.0f px, score %.2f, base %.0f,%.0f)', ...
+                filo(a).L, filo(a).score, why, filo(b).L, filo(b).score, filo(b).basePos);
         end
     end
     filo = filo(keep);
 end
+dbg.seedFate = fate;
 end
 
 % ===================================================================
