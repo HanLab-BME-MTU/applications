@@ -47,14 +47,21 @@ function [filo, dbg] = detectFilopodiaMorph(img, bodyMask, p, res, theta)
 %     max(MinReach, ReachFrac*L) away from the body (drops traces that hug
 %     the edge). NO BRANCHES: traces are ranked by evidence (score x L); one
 %     that starts within BaseMinSep of a better trace's base, shares more
-%     than 30% of its path with it, or ends at the same tip is removed.
+%     than 30% of its path with it, ends at the same tip, or crosses it
+%     (closer than CrossDist) is removed.
+%  6. (steerable mode) RIM: within RimWidth px of the body only the ridge
+%     response oriented away from the cell is counted, so the blurred cell
+%     edge cannot carry a trace. CONCAVITY: a trace whose straight
+%     continuation beyond the tip hits the cell within
+%     max(MaxGap, AheadClearFrac*L) px is dropped (it bridges a notch).
 %
 % p fields (px unless noted; all optional): SmoothSigma 1,
 %   Scales [6 3; 12 4; 20 6] (rows [LookAhead SideOffset]; the contrast is
 %   z-scored per scale and the maximum over scales is used), Step 2, AngleTol 15 (deg), SeedAngleTol 60, MaxDev 40,
 %   MaxGap 10, MinLen 6, MaxLen 200, BumpRadius 12, BoundaryStep 3,
 %   SeedMinSep 8, BaseMinSep 8, ReachFrac 0.2, MinReach 4,
-%   NullPct 99, LowPct 90, MergeDist 4
+%   NullPct 99, LowPct 90, MergeDist 4, RimWidth 6, AheadClearFrac 0.5
+%   (0 = off), CrossDist 2
 % filo(k): basePos [x y], tipPos, path (N x 2, base -> tip), L (px, arc
 %   length), ang (rad, base -> tip), score (mean contrast / thrHi),
 %   fracSignal (fraction of steps above thrHi), seedType ('bump'|'edge')
@@ -73,6 +80,7 @@ mDev = gf(p,'MaxDev',40);       mGap = gf(p,'MaxGap',10);     minL = gf(p,'MinLe
 maxL = gf(p,'MaxLen',200);      Rb   = gf(p,'BumpRadius',12); bStep = gf(p,'BoundaryStep',3);
 sSep = gf(p,'SeedMinSep',8);    bSep = gf(p,'BaseMinSep',8);  rFrac = gf(p,'ReachFrac',0.2); minReach = gf(p,'MinReach',4);
 pHi  = gf(p,'NullPct',99);      pLo  = gf(p,'LowPct',90);     mrg = gf(p,'MergeDist',4);
+rimW = gf(p,'RimWidth',6);      aheadF = gf(p,'AheadClearFrac',0.5);  xDist = gf(p,'CrossDist',2);
 
 filo = struct('basePos',{},'tipPos',{},'path',{},'L',{},'ang',{},'score',{},'fracSignal',{},'seedType',{});
 dbg = struct('thrHi',NaN,'thrLo',NaN,'seeds',zeros(0,2),'nullN',0,'scales',[],'zfun',[],'steerable',false);
@@ -86,6 +94,16 @@ phi = imgaussfilt(dOut - double(bwdist(~body)), 2);      % > 0 outside
 if useSteer
     R = max(double(res),0); R(dOut <= eMrg) = 0;         % ignore the body and its rim
     T = double(theta);
+    % rim: within RimWidth px of the body keep only the part of the ridge
+    % response that points away from the cell (cos^2 of the angle between
+    % the ridge axis and the outward normal). The blurred cell edge gives a
+    % ridge PARALLEL to the edge, which is what made traces run along it.
+    if rimW > eMrg
+        rim = dOut > eMrg & dOut <= rimW;
+        an = atan2(gy, gx);
+        wRim = cos(T - an).^2;
+        R(rim) = R(rim).*wRim(rim);
+    end
     Ra = R.*cos(2*T); Rb2 = R.*sin(2*T);
     rawf = @(pos, ang, LAq, swq) steerLine(R, Ra, Rb2, pos, ang, LAq);
     seedOff = eMrg + 1;
@@ -248,6 +266,15 @@ for q = 1:size(seeds,1)
     if Lp < minL || isempty(cs), continue; end
     reach = dOut(min(max(round(path(end,2)),1),H), min(max(round(path(end,1)),1),W));
     if reach < max(minReach, rFrac*Lp), continue; end        % hugs the cell edge
+    % concavity bridge: a trace whose continuation beyond the tip runs into
+    % the cell within max(MaxGap, AheadClearFrac*L) px is crossing a notch
+    % between two lobes of the cell, not leaving it
+    if aheadF > 0
+        tA = (1:ceil(max(mGap, aheadF*Lp)))';
+        xa = round(path(end,1) + tA*cos(d)); ya = round(path(end,2) + tA*sin(d));
+        ok = xa >= 1 & ya >= 1 & xa <= W & ya <= H;
+        if any(body(sub2ind([H W], ya(ok), xa(ok)))), continue; end
+    end
     k = numel(filo) + 1;
     filo(k).basePos = path(1,:); filo(k).tipPos = path(end,:); filo(k).path = path;
     filo(k).L = Lp; filo(k).ang = atan2(path(end,2)-path(1,2), path(end,1)-path(1,1));
@@ -270,6 +297,7 @@ if numel(filo) > 1
             end
             D = hypot(Pa(:,1) - Pb(:,1)', Pa(:,2) - Pb(:,2)');
             if mean(min(D,[],2) < 3) > 0.3, keep(a) = false; break; end
+            if min(D(:)) < xDist, keep(a) = false; break; end       % crosses or touches a better trace
         end
     end
     filo = filo(keep);
