@@ -37,8 +37,8 @@ fig = uifigure('Name',[proc.getName() ' Settings'],'Position',[120 120 W H],'Res
 g = uigridlayout(fig,[1 2]); g.ColumnWidth = {380,'1x'}; g.RowHeight = {'1x'};
 
 left = uipanel(g,'Title','Settings');
-sp = uigridlayout(left,[21 2]);
-sp.ColumnWidth = {190,'1x'}; sp.RowHeight = repmat({26},1,21);
+sp = uigridlayout(left,[22 2]);
+sp.ColumnWidth = {190,'1x'}; sp.RowHeight = repmat({26},1,22);
 sp.Padding=[10 10 10 10]; sp.RowSpacing=4;
 
 ud = struct();
@@ -51,6 +51,12 @@ chanNames = MD.getChannelPaths(); shortNames = cellfun(@(s) shortenPath(s), chan
 ci = fp.ChannelIndex; if isempty(ci)||ci<1, ci=1; end
 ud.ddChannel = uidropdown(sp,'Items',shortNames,'ItemsData',1:numel(chanNames),'Value',min(ci,numel(chanNames)));
 ud.ddChannel.Layout.Row=r; ud.ddChannel.Layout.Column=2;
+
+r=r+1; lbl(sp,r,'Filopodia from');
+srcNow = lower(gf(fp,'FilopodiaSource','punctum')); if ~any(strcmp(srcNow,{'punctum','morph'})), srcNow = 'punctum'; end
+ud.ddSource = uidropdown(sp,'Items',{'punctum','morph'},'Value',srcNow, ...
+    'Tooltip','punctum: tracked talin punctum = tip, shaft traced to the body. morph: filopodia from the steerable ridge response (no punctum needed); P2/P3 puncta become shaft adhesions');
+ud.ddSource.Layout.Row=r; ud.ddSource.Layout.Column=2;
 
 r=r+1; lbl(sp,r,'Min tip lifetime (s)');
 ud.efLife = uieditfield(sp,'numeric','Value',gf(fp,'MinTipLifetime_s',22),'Limits',[0 Inf], ...
@@ -135,6 +141,7 @@ fig.UserData = ud;
 ud.slBright.ValueChangedFcn = @(s,~) doPreview(fig);
 ud.ddChannel.ValueChangedFcn = @(s,~) doPreview(fig);
 ud.efFrame.ValueChangedFcn = @(s,~) doPreview(fig);
+ud.ddSource.ValueChangedFcn = @(s,~) doPreview(fig);
 % shaft-tracing params recompute the preview live (true tuning)
 ud.efMaxShaft.ValueChangedFcn = @(s,~) doPreview(fig);
 ud.efBodyAng.ValueChangedFcn  = @(s,~) doPreview(fig);
@@ -170,6 +177,25 @@ end
 
 % tips present in this frame, taken from the P3 tracks (live, not from a
 % previous P4 run), then shaft-traced with the CURRENT parameters.
+if strcmp(p.FilopodiaSource,'morph')
+    % morph source: the filopodia of this frame are detected live, exactly as
+    % the P4 worker does per frame (linking over time happens only in the run)
+    fm = [];
+    if ~isempty(bodyMask) && any(bodyMask(:))
+        mp = struct(); if isfield(p,'Morph') && isstruct(p.Morph), mp = p.Morph; end
+        fm = detectFilopodiaMorph(img, bodyMask, mp, seg.res, seg.theta);
+    end
+    cmap = lines(7);
+    for f = 1:numel(fm)
+        c = cmap(mod(f-1,7)+1,:);
+        plot(ud.ax,fm(f).path(:,1),fm(f).path(:,2),'-','Color',c,'LineWidth',1.5);
+        plot(ud.ax,fm(f).tipPos(1),fm(f).tipPos(2),'.','Color',c,'MarkerSize',12);
+        plot(ud.ax,fm(f).basePos(1),fm(f).basePos(2),'o','Color',c,'MarkerSize',4,'LineWidth',1);
+    end
+    hold(ud.ax,'off');
+    title(ud.ax, sprintf('frame %d   morph filopodia=%d   (live preview, single frame)', fr, numel(fm)));
+    ud.ax.XTick=[]; ud.ax.YTick=[]; return;
+end
 tipXY = loadTipsAtFrame(ud.MD, iChan, fr);
 if isempty(tipXY)
     hold(ud.ax,'off');
@@ -177,8 +203,7 @@ if isempty(tipXY)
     ud.ax.XTick=[]; ud.ax.YTick=[]; return;
 end
 
-fm = loadMorphAtFrame(ud.MD, iChan, fr);        % non-empty only if P2 ran in morph mode
-filo = classifyFilopodiaPreviewFrame(tipXY, seg, p, fm);
+filo = classifyFilopodiaPreviewFrame(tipXY, seg, p);
 cmap = lines(7); nAcc=0; nRej=0; nMrg=0;
 for f = 1:numel(filo)
     tp = filo(f).tipPos;
@@ -199,24 +224,6 @@ end
 hold(ud.ax,'off');
 title(ud.ax, sprintf('frame %d   traced=%d   merged=%d (x)   rejected=%d   (live preview)', fr, nAcc, nMrg, nRej));
 ud.ax.XTick=[]; ud.ax.YTick=[];
-end
-
-% ===================================================================
-function fm = loadMorphAtFrame(MD, iChan, fr)
-% P2 morph-mode filopodia of this frame ([] if P2 ran in another mode)
-fm = [];
-try
-    ip = MD.getProcessIndex('FilopodiaDetectionProcess',1,0);
-    if isempty(ip), return; end
-    pr = MD.processes_{ip};
-    f = pr.outFilePaths_{1,iChan};
-    if isempty(f)||exist(f,'file')~=2, f = fullfile(pr.funParams_.OutputDirectory,'filoDetection.mat'); end
-    if exist(f,'file')~=2, return; end
-    if ~all(ismember({'tipSource','morphInfo'}, who('-file', f))), return; end
-    S = load(f,'tipSource','morphInfo');
-    if strcmp(S.tipSource,'morph') && fr <= numel(S.morphInfo), fm = S.morphInfo{fr}; end
-catch
-end
 end
 
 % ===================================================================
@@ -267,6 +274,7 @@ end
 function p = collectParams(ud)
 p = ud.proc.funParams_;
 p.ChannelIndex   = ud.ddChannel.Value;
+p.FilopodiaSource = ud.ddSource.Value;
 p.MinTipLifetime_s = ud.efLife.Value;
 p.MinLinearFrac  = ud.efLin.Value;
 p.MinTipDist     = ud.efTipDist.Value;

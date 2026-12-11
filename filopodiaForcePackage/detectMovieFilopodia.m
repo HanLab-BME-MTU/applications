@@ -11,15 +11,6 @@ function detectMovieFilopodia(movieData)
 %   'tip' (default for single-frame movies): for a standalone frame with no
 %       tracking, pick one tip adhesion per filopodium and trace its shaft to
 %       the body (legacy behavior), so filopodia can be compared directly.
-%   'morph': morphology-based detection (detectFilopodiaMorph). Filopodia are
-%       found as oriented steerable ridges leaving the cell, WITHOUT needing a
-%       talin punctum; the feature that is tracked is the true tip of each
-%       traced filopodium (it moves when the filopodium extends or retracts).
-%       Use for movies whose talin image has few or dim puncta. The output is
-%       in the same format as 'all' (adhesionInfo + movieInfo, one entry per
-%       tip) plus morphInfo{frame} with base, tip and path of every
-%       filopodium, which P4 uses directly as the shaft. Detector parameters
-%       can be overridden with the struct funParams.Morph.
 %
 % Frames run in parallel (parfor) with a progress bar.
 % Sangyoon J. Han / 2026
@@ -78,17 +69,12 @@ afterEach(dq, @(~) progressTick(nProc));
 adhCell  = cell(1, nProc);     % all-adhesion mode output
 filoCell = cell(1, nProc);     % tip mode output
 miCell   = cell(1, nProc);
-morphCell = cell(1, nProc);    % morph mode: per-frame filopodia (base, tip, path)
-punctaCell = cell(1, nProc);   % morph mode: talin puncta (not tracked; P4 assigns them to shafts)
 
 parfor k = 1:nProc
     t = frames(k);
     img = imgs{k};
     s = loadSegFrame(fullfile(segOutDir, sprintf('filoSeg_frame_%04d.mat', t)));
-    if strcmp(mode,'morph')
-        [adh, mi, fm, pn] = detectMorphFrame(img, s, p, t, sigma, psArgs);
-        adhCell{k} = adh;  miCell{k} = mi;  morphCell{k} = fm;  punctaCell{k} = pn;
-    elseif strcmp(mode,'all')
+    if strcmp(mode,'all')
         [adh, mi] = detectAdhesionsAll(img, s.bodyMask, s.res, s.shaftMask, sigma, psArgs, p, t);
         adhCell{k} = adh;  miCell{k} = mi;
     else
@@ -104,20 +90,11 @@ for k = 1:nProc
     if ~isempty(miCell{k}), movieInfo(frames(k)) = miCell{k}; end
 end
 
-if any(strcmp(mode,{'all','morph'}))
-    adhesionInfo = cell(1, nF); morphInfo = cell(1, nF); punctaInfo = cell(1, nF);
-    for k = 1:nProc
-        adhesionInfo{frames(k)} = adhCell{k}; morphInfo{frames(k)} = morphCell{k}; punctaInfo{frames(k)} = punctaCell{k};
-    end
-    % 'morph' output has the 'all' format (P3 to P6 read it unchanged);
-    % tipSource tells P4 that morphInfo holds the shaft of every tip.
+if strcmp(mode,'all')
+    adhesionInfo = cell(1, nF);
+    for k = 1:nProc, adhesionInfo{frames(k)} = adhCell{k}; end
     detectMode = 'all';
-    if strcmp(mode,'morph'), tipSource = 'morph'; else, tipSource = 'punctum'; end
-    save(outFile, 'movieInfo', 'adhesionInfo', 'detectMode', 'tipSource', 'morphInfo', 'punctaInfo', '-v7.3');
-    if strcmp(mode,'morph')
-        nPer = cellfun(@numel, morphCell);
-        fprintf('Morphology detection: %d filopodia per frame (median; range %d to %d).\n', round(median(nPer)), min(nPer), max(nPer));
-    end
+    save(outFile, 'movieInfo', 'adhesionInfo', 'detectMode', '-v7.3');
 else
     filoInfo = cell(1, nF);
     for k = 1:nProc, filoInfo{frames(k)} = filoCell{k}; end
@@ -149,50 +126,6 @@ if isempty(c), c = 0; end
 c = c + 1;
 progressText(c / N, 'Filopodia detection');
 if c >= N, c = []; end
-end
-
-% ===================================================================
-function [adh, mi, fm, pn] = detectMorphFrame(img, s, p, t, sigma, psArgs)
-% Morphology mode: filopodia from detectFilopodiaMorph; one feature per
-% filopodium at its tip, in the same adhesionInfo/movieInfo format as 'all'.
-% Talin puncta are detected as well (pn, same struct format) but are NOT
-% tracked: P4 assigns those lying on a filopodium's path as shaft adhesions.
-adh = struct('pos',{}, 'amp',{}, 'dist',{}, 'res',{}, 'source',{}, 'frame',{});
-pn  = adh;
-mi  = struct('xCoord', [], 'yCoord', [], 'amp', []);
-[Hq, Wq] = size(s.bodyMask);
-sdq = bwdist(s.bodyMask) - bwdist(~s.bodyMask);
-pstruct = pointSourceDetection(img, sigma, psArgs{:});
-if ~isempty(pstruct) && ~isempty(pstruct.x)
-    qx = pstruct.x(:); qy = pstruct.y(:); qa = pstruct.A(:);
-    rq = sub2ind([Hq Wq], min(max(round(qy),1),Hq), min(max(round(qx),1),Wq));
-    kq = find(sdq(rq) >= -getfielddef(p,'BaseInsideBand',4) & sdq(rq) <= getfielddef(p,'TipMaxDistFromBody',130));
-    for i = 1:numel(kq)
-        pn(i).pos = [qx(kq(i)) qy(kq(i))]; pn(i).amp = double(qa(kq(i)));
-        pn(i).dist = double(sdq(rq(kq(i)))); pn(i).res = NaN; pn(i).source = 1; pn(i).frame = t;
-    end
-end
-res = []; theta = [];
-if isfield(s,'res'), res = s.res; end
-if isfield(s,'theta'), theta = s.theta; end
-fm = detectFilopodiaMorph(img, s.bodyMask, getfielddef(p,'Morph',struct()), res, theta);
-n = numel(fm);
-if n == 0, return; end
-[H, W] = size(s.bodyMask);
-sd = bwdist(s.bodyMask) - bwdist(~s.bodyMask);
-tips = cat(1, fm.tipPos);
-rc = sub2ind([H W], min(max(round(tips(:,2)),1),H), min(max(round(tips(:,1)),1),W));
-amp = double(img(rc)); amp = amp(:);
-for i = 1:n
-    adh(i).pos = tips(i,:); adh(i).amp = amp(i);
-    adh(i).dist = double(sd(rc(i)));
-    if isempty(res), adh(i).res = NaN; else, adh(i).res = double(res(rc(i))); end
-    adh(i).source = 3;            % 3 = morphology tip
-    adh(i).frame = t;
-end
-mi.xCoord = [tips(:,1), zeros(n,1)];
-mi.yCoord = [tips(:,2), zeros(n,1)];
-mi.amp    = [amp, zeros(n,1)];
 end
 
 % ===================================================================

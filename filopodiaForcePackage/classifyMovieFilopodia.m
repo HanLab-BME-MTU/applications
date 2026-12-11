@@ -35,20 +35,17 @@ segOutDir = segProc.funParams_.OutputDirectory;
 detFile = detProc.outFilePaths_{1,iChan};
 if isempty(detFile)||exist(detFile,'file')~=2, detFile = fullfile(detProc.funParams_.OutputDirectory,'filoDetection.mat'); end
 Sdet = load(detFile,'adhesionInfo'); adhesionInfo = Sdet.adhesionInfo;
-% P2 'morph' mode: every tip comes with its traced filopodium (base, path)
-isMorph = false; morphInfo = {};
-dv = who('-file', detFile);
-if all(ismember({'tipSource','morphInfo'}, dv))
-    Sm = load(detFile,'tipSource','morphInfo');
-    isMorph = strcmp(Sm.tipSource,'morph'); morphInfo = Sm.morphInfo;
-end
-% source of shaft adhesions: all tracked adhesions, or (morph mode, where only
-% tips are tracked) the talin puncta P2 detected alongside
-shaftSrc = adhesionInfo;
-if isMorph
-    shaftSrc = {};
-    if ismember('punctaInfo', dv), Sp = load(detFile,'punctaInfo'); shaftSrc = Sp.punctaInfo; end
-end
+% FilopodiaSource:
+%   'punctum' (default): a filopodium is a tracked talin punctum (P2/P3) that
+%       qualifies as a tip; its shaft is traced from the tip to the body.
+%   'morph': filopodia are detected here, in every frame, from the P1
+%       steerable ridge response (detectFilopodiaMorph; no punctum needed) and
+%       linked over time by their base. P2/P3 are unchanged: their talin
+%       puncta are then only the ADHESIONS, assigned to the filopodia they
+%       lie on (shaft adhesions).
+isMorph = strcmpi(getfielddef(p,'FilopodiaSource','punctum'),'morph');
+morphInfo = {};
+shaftSrc = adhesionInfo;          % puncta that can be assigned to shafts
 
 trkFile = trkProc.outFilePaths_{1,iChan};
 if isempty(trkFile)||exist(trkFile,'file')~=2, trkFile = fullfile(trkProc.funParams_.OutputDirectory,'filoTracks.mat'); end
@@ -84,6 +81,12 @@ for t = 1:nF
         shaftByFrame_{t} = s.res > thr & ~s.bodyMask;
     end
     nearRidgeByFrame{t} = imdilate(shaftByFrame_{t}, supSE);
+end
+
+%% morph source: detect filopodia per frame and link them over time
+if isMorph
+    [adhesionTracks, morphInfo] = morphDetectAndLink(movieData, iChan, segOutDir, p, nF, distByFrame);
+    tracksFinalAll = tracksFinalAll([]);     % u-track tracks are puncta, not filopodia: no tip-track overlay
 end
 
 %% tip eligibility
@@ -144,7 +147,7 @@ for f = 1:nTip
 end
 tr1 = repmat({[]},1,nTip);             % per tip: struct array over its frames
 for f = 1:nTip, tr1{f} = repmat(struct('ok',false,'path',[],'L',NaN,'ang',NaN,'mode','none','support',NaN), numel(tipTracks(f).frames),1); end
-if isMorph, fprintf('P2 ran in morph mode: shafts are taken from the P2 filopodium traces.\n'); end
+if isMorph, fprintf('Morph source: shafts are the per-frame filopodium traces.\n'); end
 fprintf('Pass A: tracing shafts for %d tip tracks over %d frames...\n', nTip, nF);
 progressText(0,'Pass A: shaft tracing','Filopodia P4 pass A');
 for t = 1:nF
@@ -424,8 +427,90 @@ if ~isempty(acceptIdx)&&~isempty(tracksFinalAll)
 else, tipTrks=tracksFinalAll([]); end
 
 tipTracks = tipTrks; %#ok
-save(outFile,'filopodia','tipTracks','roleByTrack','posByFrame','shaftByFrame','-v7.3');
+filopodiaSource = 'punctum'; if isMorph, filopodiaSource = 'morph'; end
+save(outFile,'filopodia','tipTracks','roleByTrack','posByFrame','shaftByFrame','filopodiaSource','morphInfo','-v7.3');
 fprintf('Classification done: %d filopodia (of %d tip-eligible tracks).\n', numel(filopodia), numel(tipIdx));
+end
+
+% ===================================================================
+function [trk, morphInfo] = morphDetectAndLink(movieData, iChan, segOutDir, p, nF, distByFrame)
+% Morph source. (1) detectFilopodiaMorph on every frame (parfor) from the P1
+% steerable response; (2) link the filopodia of consecutive frames into
+% tracks. Identity is carried by the BASE (it only moves with the cell edge):
+% a filopodium continues a track if its base is within LinkBaseTol and its tip
+% within LinkTipTol of the track's last observation (at most LinkGapFrames
+% missed frames); the cheapest pairs (base distance + 0.5 tip distance) are
+% assigned first. Returns tracks in the adhesionTracks format (pos = tip).
+mp    = getfielddef(p,'Morph',struct());
+linkB = getfielddef(p,'LinkBaseTol',12);
+linkT = getfielddef(p,'LinkTipTol',40);
+gapF  = getfielddef(p,'LinkGapFrames',2);
+needImg = ~getfielddef(mp,'UseSteerable',true);   % the image is only used without the steerable response
+imgs = cell(1,nF);
+if needImg
+    for t = 1:nF, imgs{t} = loadFilopodiaImage(movieData, iChan, t); end
+end
+morphInfo = cell(1,nF);
+fprintf('Morph source: detecting filopodia in %d frames...\n', nF);
+parfor t = 1:nF
+    fn = fullfile(segOutDir, sprintf('filoSeg_frame_%04d.mat', t));
+    if exist(fn,'file') ~= 2, continue; end
+    s = loadSegForMorph(fn);
+    if isempty(s.bodyMask), continue; end
+    if ~needImg && (isempty(s.res) || isempty(s.theta)), continue; end   % P1 output without the steerable maps
+    if needImg, im = imgs{t}; else, im = double(s.res); end   % placeholder: not used in steerable mode
+    morphInfo{t} = detectFilopodiaMorph(im, s.bodyMask, mp, s.res, s.theta);
+end
+nPer = cellfun(@numel, morphInfo);
+fprintf('  %d filopodia per frame (median; range %d to %d).\n', round(median(nPer)), min(nPer), max(nPer));
+
+frm = {}; fidx = {}; nT = 0;
+lastBase = zeros(0,2); lastTip = zeros(0,2); lastFrame = zeros(0,1);
+for t = 1:nF
+    fm = morphInfo{t};
+    if isempty(fm), continue; end
+    nb = numel(fm); B = cat(1, fm.basePos); Tp = cat(1, fm.tipPos);
+    assigned = zeros(nb,1);
+    act = find(lastFrame < t & t - lastFrame <= gapF + 1);
+    if ~isempty(act)
+        dB = hypot(lastBase(act,1) - B(:,1)',  lastBase(act,2) - B(:,2)');     % nAct x nb
+        dT = hypot(lastTip(act,1)  - Tp(:,1)', lastTip(act,2)  - Tp(:,2)');
+        C = dB + 0.5*dT; C(dB > linkB | dT > linkT) = Inf;
+        [cs, ord] = sort(C(:));
+        usedA = false(numel(act),1);
+        for q = 1:numel(ord)
+            if ~isfinite(cs(q)), break; end
+            [ia, ib] = ind2sub(size(C), ord(q));
+            if usedA(ia) || assigned(ib) ~= 0, continue; end
+            usedA(ia) = true; assigned(ib) = act(ia);
+        end
+    end
+    for k = 1:nb
+        id = assigned(k);
+        if id == 0, nT = nT + 1; id = nT; frm{id} = []; fidx{id} = []; end %#ok<AGROW>
+        frm{id}(end+1) = t; fidx{id}(end+1) = k;
+        lastBase(id,:) = B(k,:); lastTip(id,:) = Tp(k,:); lastFrame(id,1) = t;
+    end
+end
+trk = struct('trackId',{}, 'frames',{}, 'featIdx',{}, 'pos',{}, 'dist',{});
+for i = 1:nT
+    n = numel(frm{i}); pos = zeros(n,2); dist = zeros(1,n);
+    for j = 1:n
+        pos(j,:) = double(morphInfo{frm{i}(j)}(fidx{i}(j)).tipPos);
+        D = distByFrame{frm{i}(j)}; [H,W] = size(D);
+        dist(j) = double(D(min(max(round(pos(j,2)),1),H), min(max(round(pos(j,1)),1),W)));
+    end
+    trk(i).trackId = i; trk(i).frames = frm{i}; trk(i).featIdx = fidx{i}; trk(i).pos = pos; trk(i).dist = dist;
+end
+fprintf('  linked into %d filopodium tracks (median length %d frames).\n', nT, round(median(cellfun(@numel, frm))));
+end
+
+function s = loadSegForMorph(fn)
+% load() isolated for parfor
+s = struct('bodyMask',[],'res',[],'theta',[]);
+v = who('-file', fn);
+S = load(fn, v{ismember(v, {'bodyMask','res','theta'})});
+for nm = fieldnames(S)', s.(nm{1}) = S.(nm{1}); end
 end
 
 % ===================================================================
