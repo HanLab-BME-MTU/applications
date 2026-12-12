@@ -66,6 +66,8 @@ function [filo, dbg] = detectFilopodiaMorph(img, bodyMask, p, res, theta)
 %   (0 = off), CrossDist 2, TipPct (= NullPct; background percentile for the
 %   1-px tip extension), RidgeCandidates true, ConnectDist 12 (px; a ridge
 %   segment this close to the cell is joined to it), MinRidgeFrac 0.5,
+%   MaxTort 1.15 and TortWin 20 (a ridge path is cut where a TortWin-px
+%   stretch is longer than MaxTort x its chord),
 %   StrongScore 1.5 (score above which a candidate may share a base region
 %   with a better one), NullQuietFrac 0.5 (fraction of the far field, the
 %   part with the least ridge energy, used for the background null),
@@ -362,6 +364,7 @@ end
 % point). Several filopodia fanning out of ONE protrusion are found this way.
 if useSteer && gf(p,'RidgeCandidates',true)
     cDist = gf(p,'ConnectDist',12); minFrac = gf(p,'MinRidgeFrac',0.5);
+    maxTort = gf(p,'MaxTort',1.15); tortWin = gf(p,'TortWin',20);
     [XX,YY] = meshgrid(1:W, 1:H);
     nx = cos(T + pi/2); ny = sin(T + pi/2); nx(~isfinite(nx)) = 0; ny(~isfinite(ny)) = 0;
     R1 = interp2(R, XX + nx, YY + ny, 'linear', 0);
@@ -370,7 +373,8 @@ if useSteer && gf(p,'RidgeCandidates',true)
     bv = sort(R(bgIdx(isMax(bgIdx))));
     if numel(bv) >= 50
         tHi = bv(max(1, round(pHi/100*numel(bv))));
-        tLo = bv(max(1, round(pLo/100*numel(bv))));
+        pWeak = min(pLo, pHi - 9);                               % weak must stay clearly below strong, whatever NullPct is
+        tLo = bv(max(1, round(max(pWeak,1)/100*numel(bv))));
         weak = isMax & R > tLo;  strong = isMax & R > tHi;
         ridge = imreconstruct(strong, weak, 8);                 % hysteresis
         ridge = bwmorph(ridge, 'bridge') & ~body;
@@ -396,6 +400,19 @@ if useSteer && gf(p,'RidgeCandidates',true)
             P = double([rx(on(o2)), ry(on(o2))]);
             if size(P,1) < 3, continue; end
             if size(P,1) >= 5, P = [movmean(P(:,1),5), movmean(P(:,2),5)]; end
+            % STIFFNESS: a filopodium does not zigzag. Walking out from the
+            % cell, the path is cut where any TortWin-px stretch is longer
+            % than MaxTort x its chord (a ridge network of noise wanders; a
+            % filopodium, even a curved one, does not).
+            cumL = [0; cumsum(hypot(diff(P(:,1)), diff(P(:,2))))];
+            cutAt = size(P,1);
+            for q = 1:size(P,1)
+                q2 = find(cumL >= cumL(q) + tortWin, 1);
+                if isempty(q2), break; end
+                if (cumL(q2) - cumL(q)) > maxTort*hypot(P(q2,1)-P(q,1), P(q2,2)-P(q,2)), cutAt = q; break; end
+            end
+            P = P(1:cutAt,:);
+            if size(P,1) < 3, continue; end
             % join to the cell: along the segment's own direction, else nearest cell pixel
             kq = min(size(P,1), 6); u = P(1,:) - P(kq,:); nu = norm(u); bpt = [];
             if nu > 0
