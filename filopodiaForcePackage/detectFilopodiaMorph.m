@@ -64,7 +64,9 @@ function [filo, dbg] = detectFilopodiaMorph(img, bodyMask, p, res, theta)
 %   SeedMinSep 8, BaseMinSep 8, ReachFrac 0, MinReach 5, BodyCross 30,
 %   NullPct 99, LowPct 90, MergeDist 4, RimWidth 6, AheadClearFrac 0
 %   (0 = off), CrossDist 2, TipPct (= NullPct; background percentile for the
-%   1-px tip extension), ResumeFactor 1.5 (signal must exceed this multiple of
+%   1-px tip extension), NullQuietFrac 0.5 (fraction of the far field, the
+%   part with the least ridge energy, used for the background null),
+%   ResumeFactor 1.5 (signal must exceed this multiple of
 %   the threshold to continue a trace after a gap longer than 4 px)
 % filo(k): basePos [x y], tipPos, path (N x 2, base -> tip), L (px, arc
 %   length), ang (rad, base -> tip), score (mean contrast / thrHi),
@@ -135,6 +137,19 @@ if nN < 200
     bgIdx = find(~body & dOut > LA + sw); nN = min(4000, numel(bgIdx));
 end
 if nN < 50, return; end
+% QUIET BACKGROUND: the far field is not always empty (a neighbouring cell,
+% long filopodia, debris). Those inflate the percentiles and hide real
+% filopodia. In steerable mode the null is therefore drawn only from the
+% quieter part of the far field: pixels whose local ridge energy (R smoothed
+% with sigma 6) is below its NullQuietFrac quantile there (default 0.5; 1 =
+% use all of it, the previous behaviour).
+qFrac = gf(p,'NullQuietFrac',0.5);
+if useSteer && qFrac < 1 && numel(bgIdx) >= 400
+    Es = imgaussfilt(R, 6);
+    ev = sort(Es(bgIdx));
+    quiet = bgIdx(Es(bgIdx) <= ev(max(1, round(qFrac*numel(ev)))));
+    if numel(quiet) >= 200, bgIdx = quiet; nN = min(4000, numel(bgIdx)); end
+end
 pick = bgIdx(randperm(numel(bgIdx), nN));
 [py,px] = ind2sub([H W], pick);
 th = 2*pi*rand(nN,1);
