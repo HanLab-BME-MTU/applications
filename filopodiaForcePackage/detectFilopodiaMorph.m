@@ -65,7 +65,10 @@ function [filo, dbg] = detectFilopodiaMorph(img, bodyMask, p, res, theta)
 %   NullPct 99, LowPct 90, MergeDist 4, RimWidth 6, AheadClearFrac 0
 %   (0 = off), CrossDist 2, TipPct (= NullPct; background percentile for the
 %   1-px tip extension), RidgeCandidates true, ConnectDist 12 (px; a ridge
-%   segment this close to the cell is joined to it), MinRidgeFrac 0.5,
+%   piece this close to the cell is always joined to it), ConnectFrac 1 and
+%   MaxConnect 60 (a piece may also be joined along its own direction across
+%   up to ConnectFrac x its straight length, at most MaxConnect px),
+%   MinRidgeFrac 0.5,
 %   MaxTort 1.15 and TortWin 20 (a ridge path is cut where a TortWin-px
 %   stretch is longer than MaxTort x its chord),
 %   CohLen 10 and CohSigma 3 (px; half-length of the line average and
@@ -367,6 +370,12 @@ end
 % point). Several filopodia fanning out of ONE protrusion are found this way.
 if useSteer && gf(p,'RidgeCandidates',true)
     cDist = gf(p,'ConnectDist',12); minFrac = gf(p,'MinRidgeFrac',0.5);
+    % A ridge piece may be joined to the cell across a gap of up to
+    % ConnectFrac x its own (straight) length, at most MaxConnect px, but ONLY
+    % along its own direction: a long strong piece that points at the cell is
+    % accepted even if the stretch next to the cell is too dim to detect; a
+    % short piece must be close.
+    cFrac = gf(p,'ConnectFrac',1); maxConn = max(cDist, gf(p,'MaxConnect',60));
     maxTort = gf(p,'MaxTort',1.15); tortWin = gf(p,'TortWin',20);
     % COHERENCE-ENHANCED RESPONSE E. The raw response of a faint filopodium
     % is broken into short pieces, and noise gives pieces just as strong, so
@@ -407,6 +416,15 @@ if useSteer && gf(p,'RidgeCandidates',true)
         ridge = bwmorph(ridge, 'bridge') & ~body;
         ridge = bwareaopen(ridge, max(3, round(0.5*minL)), 8);
         dbg.ridgeMask = ridge;
+        % SPLIT AT JUNCTIONS: where ridges of neighbouring filopodia (or
+        % noise) touch, they form one branched network whose longest path
+        % wanders from one filopodium to another. The network is thinned and
+        % cut at its branch points, so that every unbranched piece is judged
+        % on its own; pieces of one filopodium are re-united below because
+        % each is extended along its own direction to the cell.
+        ridge = bwmorph(ridge, 'thin', Inf);
+        ridge = ridge & ~imdilate(bwmorph(ridge, 'branchpoints'), ones(3));
+        ridge = bwareaopen(ridge, max(3, round(0.4*minL)), 8);
         if nargout > 1, dbg.R = E; dbg.strongMask = strong; dbg.weakMask = weak; dbg.tHi = tHi; dbg.tLo = tLo; end
         CCr = bwconncomp(ridge, 8);
         [~, nearIdx] = bwdist(body);
@@ -418,7 +436,7 @@ if useSteer && gf(p,'RidgeCandidates',true)
             % cell) with the reason it was kept or dropped, for the Probe
             seeds(end+1,:) = [rx(m) ry(m)]; sdir(end+1,1) = NaN; stype{end+1,1} = 'ridge'; %#ok<AGROW>
             fate{end+1,1} = ''; si = size(seeds,1); %#ok<AGROW>
-            if dmin > cDist, fate{si} = sprintf('ridge segment of %d px, %.0f px from the cell (> ConnectDist %.0f): not attached', numel(ix), dmin, cDist); continue; end
+            if dmin > maxConn, fate{si} = sprintf('ridge piece of %d px, %.0f px from the cell (> MaxConnect %.0f): not attached', numel(ix), dmin, maxConn); continue; end
             r0 = max(1, min(ry)-1); c0 = max(1, min(rx)-1);
             M = false(min(H, max(ry)+1) - r0 + 1, min(W, max(rx)+1) - c0 + 1);
             li = sub2ind(size(M), ry - r0 + 1, rx - c0 + 1); M(li) = true;
@@ -459,10 +477,12 @@ if useSteer && gf(p,'RidgeCandidates',true)
             if size(P,1) < 3, fate{si} = sprintf('ridge segment (%.0f px) zigzags right at its start (MaxTort %.2f)', LgFull, maxTort); continue; end
             cutNote = ''; if cutAt < numel(cumL), cutNote = sprintf(', cut at %.0f of %.0f px for zigzag', cumL(cutAt), cumL(end)); end
             % join to the cell: along the segment's own direction, else nearest cell pixel
-            kq = min(size(P,1), 6); u = P(1,:) - P(kq,:); nu = norm(u); bpt = [];
+            Lseg = sum(hypot(diff(P(:,1)), diff(P(:,2))));
+            cEff = max(cDist, min(maxConn, cFrac*Lseg));         % allowed gap for THIS piece
+            kq = min(size(P,1), 15); u = P(1,:) - P(kq,:); nu = norm(u); bpt = [];
             if nu > 0
                 u = u/nu;
-                for q = 1:ceil(cDist) + 2
+                for q = 1:ceil(cEff) + 2
                     pt = P(1,:) + q*u; xi = round(pt(1)); yi = round(pt(2));
                     if xi < 1 || yi < 1 || xi > W || yi > H, break; end
                     if body(yi,xi), bpt = pt; break; end
@@ -474,14 +494,14 @@ if useSteer && gf(p,'RidgeCandidates',true)
                 % a longer sideways join would invent a shaft that is not there.
                 pr = [min(max(round(P(1,1)),1),W), min(max(round(P(1,2)),1),H)];
                 if dOut(pr(2),pr(1)) > rimW + 2
-                    fate{si} = sprintf('ridge segment (%.0f px%s) does not point at the cell: its near end is %.0f px away and its extension misses the cell within ConnectDist', LgFull, cutNote, dOut(pr(2),pr(1)));
+                    fate{si} = sprintf('ridge piece (%.0f px straight%s) does not reach the cell: its near end is %.0f px away and its extension misses the cell within %.0f px', Lseg, cutNote, dOut(pr(2),pr(1)), cEff);
                     continue;
                 end
                 [by, bx] = ind2sub([H W], double(nearIdx(pr(2),pr(1))));
                 bpt = [bx by];
             end
             gapB = norm(bpt - P(1,:));
-            if gapB > cDist + 2, fate{si} = sprintf('ridge segment (%.0f px%s): join to the cell would be %.0f px (> ConnectDist)', LgFull, cutNote, gapB); continue; end
+            if gapB > cEff + 2, fate{si} = sprintf('ridge piece (%.0f px straight%s): join to the cell would be %.0f px (> %.0f allowed)', Lseg, cutNote, gapB, cEff); continue; end
             nIn = max(1, round(gapB/st));
             P = [bpt + ((0:nIn-1)'/nIn).*(P(1,:) - bpt); P]; %#ok<AGROW>
             % test with the calibrated line statistic; tip = last significant point
@@ -493,7 +513,11 @@ if useSteer && gf(p,'RidgeCandidates',true)
             sig = zz >= thrHi;
             lastS = find(sig, 1, 'last');
             if isempty(lastS), fate{si} = sprintf('ridge segment (%.0f px%s): no significant line signal along it (max z %.1f, threshold %.1f)', LgFull, cutNote, max(zz), thrHi); continue; end
-            fracS = nnz(sig)/max(nnz(isfinite(zz(1:lastS))), 1);
+            % significant fraction of the RIDGE part (the join to the cell is
+            % bounded separately, by the piece's own length)
+            inR = false(n,1); inR(min(n, nIn+1):lastS) = true;
+            fracS = nnz(sig & inR)/max(nnz(isfinite(zz) & inR), 1);
+            if nnz(sig & inR)*2 < 0.5*minL, fate{si} = sprintf('ridge candidate: only %.0f px of significant ridge', nnz(sig & inR)*2); continue; end
             P = P(1:min(n, lastS+2),:);
             Lp = sum(hypot(diff(P(:,1)), diff(P(:,2))));
             if Lp < minL, fate{si} = sprintf('ridge candidate too short: %.0f px to its last significant point (< MinLen %.0f)%s', Lp, minL, cutNote); continue; end
