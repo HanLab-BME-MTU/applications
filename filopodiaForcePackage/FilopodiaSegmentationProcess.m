@@ -91,7 +91,7 @@ classdef FilopodiaSegmentationProcess < ImageAnalysisProcess
             funParams.ChannelIndex      = 1;
             funParams.SteerableOrder    = 4;
             funParams.SigmaArray        = [1 2 4];
-            funParams.BodyThreshold     = 'rosin';
+            funParams.BodyThreshold     = 'rosin';   % 'rosin' | 'otsu' | 'otsu33' (1/3 Otsu + 2/3 Rosin) | 'otsu67' (2/3 Otsu + 1/3 Rosin) | numeric level
             funParams.ThreshScale       = 1;     % multiplier on otsu/rosin level; <1 recovers dim talin band
             funParams.ManualThreshold   = [];    % fixed intensity level set via GUI; [] = use method+scale
             funParams.GaussianBlurSigma = 2;     % px; blur before body threshold

@@ -21,10 +21,25 @@ imgB = imgaussfilt(img, gf(p,'GaussianBlurSigma',2));
 if ~isempty(manualLevel)
     level = manualLevel;                 % manual override (GUI slider)
 else
-    switch lower(num2str(gf(p,'BodyThreshold','rosin')))
-        case 'otsu',  level = thresholdOtsu(imgB);
-        case 'rosin', level = thresholdRosin(imgB);
-        otherwise,    level = gf(p,'BodyThreshold',[]);
+    % 'otsu' | 'rosin' | 'otsu33' | 'otsu67' | numeric level.
+    % 'otsuNN' = weighted mean of the two automatic levels,
+    % NN% Otsu + (100-NN)% Rosin ('otsu33' = 1/3 Otsu + 2/3 Rosin,
+    % 'otsu67' = 2/3 Otsu + 1/3 Rosin). Both levels are recomputed in every
+    % frame, so the blend follows photobleaching (or brightening) over time,
+    % which a fixed manual level cannot.
+    bt = lower(num2str(gf(p,'BodyThreshold','rosin')));
+    tok = regexp(bt, '^otsu(\d+)$', 'tokens', 'once');
+    if ~isempty(tok)
+        wO = str2double(tok{1})/100;
+        if abs(wO - 0.33) < 0.005, wO = 1/3; elseif abs(wO - 0.67) < 0.005, wO = 2/3; end
+        wO = min(max(wO,0),1);
+        level = wO*thresholdOtsu(imgB) + (1 - wO)*thresholdRosin(imgB);
+    else
+        switch bt
+            case 'otsu',  level = thresholdOtsu(imgB);
+            case 'rosin', level = thresholdRosin(imgB);
+            otherwise,    level = gf(p,'BodyThreshold',[]);
+        end
     end
     ts = gf(p,'ThreshScale',1);
     if ~isempty(ts) && isnumeric(ts) && ts > 0

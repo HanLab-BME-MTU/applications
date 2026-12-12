@@ -57,7 +57,9 @@ ud.ddChannel = uidropdown(sp,'Items',shortNames,'ItemsData',1:numel(chanNames),'
 ud.ddChannel.Layout.Row=r; ud.ddChannel.Layout.Column=2;
 
 r=r+1; lbl(sp,r,'Threshold method');
-ud.ddMethod = uidropdown(sp,'Items',{'rosin','otsu','manual'},'Value',methodFromParams(fp));
+ud.ddMethod = uidropdown(sp,'Items',{'rosin','0.33 Otsu + 0.67 Rosin','0.67 Otsu + 0.33 Rosin','otsu','manual'}, ...
+    'ItemsData',{'rosin','otsu33','otsu67','otsu','manual'},'Value',methodFromParams(fp), ...
+    'Tooltip','Automatic levels are recomputed in every frame. The two blends lie between Rosin (larger mask) and Otsu (smaller mask)');
 ud.ddMethod.Layout.Row=r; ud.ddMethod.Layout.Column=2;
 
 r=r+1; lbl(sp,r,'Threshold scale (x)');
@@ -360,7 +362,7 @@ if isfield(fp,'ManualThreshold') && ~isempty(fp.ManualThreshold)
     m = 'manual';
 else
     bt = lower(num2str(gf(fp,'BodyThreshold','rosin')));
-    if any(strcmp(bt,{'rosin','otsu'})), m = bt; else, m = 'manual'; end
+    if any(strcmp(bt,{'rosin','otsu','otsu33','otsu67'})), m = bt; else, m = 'manual'; end
 end
 end
 function s = shortenPath(p)
