@@ -101,9 +101,9 @@ for iSeg = 1:size(probe,1)-1
     fprintf('(* = above threshold. A row of * means the signal is detectable and the problem is seeding or direction; few * means the signal is too weak for these scales.)\n');
 end
 hold(ax,'off');
-nB = nnz(strcmp({filo.seedType},'bump'));
-title(ax, sprintf('frame %d: %d filopodia (%d from bumps, %d from edge scan), %d seeds, %.1f s', ...
-    fr, numel(filo), nB, numel(filo)-nB, size(dbg.seeds,1), tEl), 'Interpreter','none');
+nB = nnz(strcmp({filo.seedType},'bump')); nR = nnz(strcmp({filo.seedType},'ridge'));
+title(ax, sprintf('frame %d: %d filopodia (%d from bumps, %d from edge scan, %d from ridge segments), %.1f s', ...
+    fr, numel(filo), nB, numel(filo)-nB-nR, nR, tEl), 'Interpreter','none');
 if dbg.steerable, fprintf('evidence: P1 steerable ridge response (oriented).\n'); else, fprintf('evidence: raw line contrast (no steerable output used).\n'); end
 fprintf('thrHi = %.2f, thrLo = %.2f (null n = %d); bleed-through corrected = %d (alpha %.3f)\n', ...
     dbg.thrHi, dbg.thrLo, dbg.nullN, info.corrected, info.alpha);

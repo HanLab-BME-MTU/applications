@@ -64,13 +64,16 @@ function [filo, dbg] = detectFilopodiaMorph(img, bodyMask, p, res, theta)
 %   SeedMinSep 8, BaseMinSep 8, ReachFrac 0, MinReach 5, BodyCross 30,
 %   NullPct 99, LowPct 90, MergeDist 4, RimWidth 6, AheadClearFrac 0
 %   (0 = off), CrossDist 2, TipPct (= NullPct; background percentile for the
-%   1-px tip extension), NullQuietFrac 0.5 (fraction of the far field, the
+%   1-px tip extension), RidgeCandidates true, ConnectDist 12 (px; a ridge
+%   segment this close to the cell is joined to it), MinRidgeFrac 0.5,
+%   StrongScore 1.5 (score above which a candidate may share a base region
+%   with a better one), NullQuietFrac 0.5 (fraction of the far field, the
 %   part with the least ridge energy, used for the background null),
 %   ResumeFactor 1.5 (signal must exceed this multiple of
 %   the threshold to continue a trace after a gap longer than 4 px)
 % filo(k): basePos [x y], tipPos, path (N x 2, base -> tip), L (px, arc
 %   length), ang (rad, base -> tip), score (mean contrast / thrHi),
-%   fracSignal (fraction of steps above thrHi), seedType ('bump'|'edge')
+%   fracSignal (fraction of steps above thrHi), seedType ('bump'|'edge'|'ridge')
 % dbg: thrHi, thrLo (z units), seeds (n x 2), nullN, scales, zfun
 % Sangyoon J. Han / 2026
 
@@ -346,8 +349,102 @@ for q = 1:size(seeds,1)
     seedOf(k,1) = q; fate{q} = sprintf('kept (L = %.0f px)', Lp);
 end
 
+% ---- 4b. RIDGE-FIRST candidates (steerable mode)
+% Independent of the shape of the body mask: the steerable response is
+% thinned by non-maximum suppression across the ridge, then segmented with
+% HYSTERESIS (strong ridge pixels = above the NullPct percentile of background
+% ridge maxima; weak = above LowPct; weak pixels are kept only when connected
+% to a strong one). Every ridge segment that comes within ConnectDist of the
+% cell becomes a filopodium candidate: its path is the longest geodesic from
+% the end nearest the cell, joined to the cell along its own direction. It is
+% then tested with the same calibrated line statistic as the traces (at least
+% MinRidgeFrac of the path significant; the tip is the last significant
+% point). Several filopodia fanning out of ONE protrusion are found this way.
+if useSteer && gf(p,'RidgeCandidates',true)
+    cDist = gf(p,'ConnectDist',12); minFrac = gf(p,'MinRidgeFrac',0.5);
+    [XX,YY] = meshgrid(1:W, 1:H);
+    nx = cos(T + pi/2); ny = sin(T + pi/2); nx(~isfinite(nx)) = 0; ny(~isfinite(ny)) = 0;
+    R1 = interp2(R, XX + nx, YY + ny, 'linear', 0);
+    R2 = interp2(R, XX - nx, YY - ny, 'linear', 0);
+    isMax = R > 0 & R >= R1 & R >= R2;
+    bv = sort(R(bgIdx(isMax(bgIdx))));
+    if numel(bv) >= 50
+        tHi = bv(max(1, round(pHi/100*numel(bv))));
+        tLo = bv(max(1, round(pLo/100*numel(bv))));
+        weak = isMax & R > tLo;  strong = isMax & R > tHi;
+        ridge = imreconstruct(strong, weak, 8);                 % hysteresis
+        ridge = bwmorph(ridge, 'bridge') & ~body;
+        ridge = bwareaopen(ridge, max(3, round(0.5*minL)), 8);
+        dbg.ridgeMask = ridge;
+        CCr = bwconncomp(ridge, 8);
+        [~, nearIdx] = bwdist(body);
+        for c = 1:CCr.NumObjects
+            ix = CCr.PixelIdxList{c};
+            [dmin, m] = min(dOut(ix));
+            if dmin > cDist, continue; end                       % not attached to the cell
+            [ry, rx] = ind2sub([H W], ix);
+            r0 = max(1, min(ry)-1); c0 = max(1, min(rx)-1);
+            M = false(min(H, max(ry)+1) - r0 + 1, min(W, max(rx)+1) - c0 + 1);
+            li = sub2ind(size(M), ry - r0 + 1, rx - c0 + 1); M(li) = true;
+            D1 = bwdistgeodesic(M, li(m), 'quasi-euclidean');    % from the end nearest the cell
+            d1 = double(D1(li)); d1(~isfinite(d1)) = -1;
+            [Lg, mt] = max(d1);
+            if Lg < 2, continue; end
+            D2 = bwdistgeodesic(M, li(mt), 'quasi-euclidean');   % from the far end
+            on = find(abs(d1 + double(D2(li)) - Lg) < 0.5);      % pixels on the longest geodesic
+            [~, o2] = sort(d1(on));
+            P = double([rx(on(o2)), ry(on(o2))]);
+            if size(P,1) < 3, continue; end
+            if size(P,1) >= 5, P = [movmean(P(:,1),5), movmean(P(:,2),5)]; end
+            % join to the cell: along the segment's own direction, else nearest cell pixel
+            kq = min(size(P,1), 6); u = P(1,:) - P(kq,:); nu = norm(u); bpt = [];
+            if nu > 0
+                u = u/nu;
+                for q = 1:ceil(cDist) + 2
+                    pt = P(1,:) + q*u; xi = round(pt(1)); yi = round(pt(2));
+                    if xi < 1 || yi < 1 || xi > W || yi > H, break; end
+                    if body(yi,xi), bpt = pt; break; end
+                end
+            end
+            if isempty(bpt)
+                [by, bx] = ind2sub([H W], double(nearIdx(min(max(round(P(1,2)),1),H), min(max(round(P(1,1)),1),W))));
+                bpt = [bx by];
+            end
+            gapB = norm(bpt - P(1,:));
+            if gapB > cDist + 2, continue; end
+            nIn = max(1, round(gapB/st));
+            P = [bpt + ((0:nIn-1)'/nIn).*(P(1,:) - bpt); P]; %#ok<AGROW>
+            % test with the calibrated line statistic; tip = last significant point
+            n = size(P,1); zz = nan(n,1);
+            for q = 1:2:n-1
+                q2 = min(n, q+3);
+                zz(q) = zfun(P(q,:), atan2(P(q2,2)-P(q,2), P(q2,1)-P(q,1)));
+            end
+            sig = zz >= thrHi;
+            lastS = find(sig, 1, 'last');
+            if isempty(lastS), continue; end
+            fracS = nnz(sig)/max(nnz(isfinite(zz(1:lastS))), 1);
+            P = P(1:min(n, lastS+2),:);
+            Lp = sum(hypot(diff(P(:,1)), diff(P(:,2))));
+            if Lp < minL || fracS < minFrac, continue; end
+            reach = max(dOut(sub2ind([H W], min(max(round(P(:,2)),1),H), min(max(round(P(:,1)),1),W))));
+            if reach < max(minReach, rFrac*Lp), continue; end
+            k = numel(filo) + 1;
+            filo(k).basePos = P(1,:); filo(k).tipPos = P(end,:); filo(k).path = P;
+            filo(k).L = Lp; filo(k).ang = atan2(P(end,2)-P(1,2), P(end,1)-P(1,1));
+            filo(k).score = mean(zz(sig))/thrHi; filo(k).fracSignal = fracS; filo(k).seedType = 'ridge';
+            seeds(end+1,:) = P(1,:); sdir(end+1,1) = filo(k).ang; stype{end+1,1} = 'ridge'; %#ok<AGROW>
+            fate{end+1,1} = sprintf('kept (L = %.0f px)', Lp); seedOf(k,1) = size(seeds,1); %#ok<AGROW>
+        end
+        dbg.seeds = seeds; dbg.seedDir = sdir; dbg.seedType = stype;
+    end
+end
+
 % ---- 5. no branches / duplicates: rank by evidence, drop traces that share a
-% base, a trunk or a tip with a better one
+% base, a trunk or a tip with a better one. A candidate with strong evidence
+% (score >= StrongScore) may share a base region with a better one (filopodia
+% fanning out of one protrusion); weak ones may not (false side branches).
+strongS = gf(p,'StrongScore',1.5);
 if numel(filo) > 1
     [~,o] = sort([filo.score].*[filo.L],'descend'); filo = filo(o); seedOf = seedOf(o);
     keep = true(numel(filo),1);
@@ -355,13 +452,19 @@ if numel(filo) > 1
         Pa = filo(a).path;
         for b = find(keep(1:a-1))'
             Pb = filo(b).path;
-            if hypot(filo(a).basePos(1)-filo(b).basePos(1), filo(a).basePos(2)-filo(b).basePos(2)) < bSep ...
-                    || hypot(filo(a).tipPos(1)-filo(b).tipPos(1), filo(a).tipPos(2)-filo(b).tipPos(2)) < mrg
-                keep(a) = false; why = 'same base or tip as'; break;
+            if hypot(filo(a).tipPos(1)-filo(b).tipPos(1), filo(a).tipPos(2)-filo(b).tipPos(2)) < mrg
+                keep(a) = false; why = 'same tip as'; break;
+            end
+            if filo(a).score < strongS && hypot(filo(a).basePos(1)-filo(b).basePos(1), filo(a).basePos(2)-filo(b).basePos(2)) < bSep
+                keep(a) = false; why = 'weak and same base as'; break;
             end
             D = hypot(Pa(:,1) - Pb(:,1)', Pa(:,2) - Pb(:,2)');
             if mean(min(D,[],2) < 3) > 0.3, keep(a) = false; why = 'overlaps'; break; end
-            if min(D(:)) < xDist, keep(a) = false; why = 'crosses'; break; end       % crosses or touches a better trace
+            % crossing or touching a better trace, not counting the stretch
+            % near either base (filopodia of one fan converge there)
+            fa = hypot(Pa(:,1)-Pa(1,1), Pa(:,2)-Pa(1,2)) > 1.5*bSep;
+            fb = hypot(Pb(:,1)-Pb(1,1), Pb(:,2)-Pb(1,2)) > 1.5*bSep;
+            if any(fa) && any(fb) && min(min(D(fa,fb))) < xDist, keep(a) = false; why = 'crosses'; break; end
         end
         if ~keep(a)
             fate{seedOf(a)} = sprintf('traced %.0f px (score %.2f), removed: %s a better trace (L = %.0f px, score %.2f, base %.0f,%.0f)', ...
