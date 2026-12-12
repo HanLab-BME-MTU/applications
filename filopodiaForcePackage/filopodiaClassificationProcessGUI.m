@@ -197,7 +197,16 @@ if any(strcmp(p.FilopodiaSource,{'morph','hybrid'}))
     fm = [];
     if ~isempty(bodyMask) && any(bodyMask(:))
         mp = struct(); if isfield(p,'Morph') && isstruct(p.Morph), mp = p.Morph; end
-        fm = detectFilopodiaMorph(img, bodyMask, mp, seg.res, seg.theta);
+        rs = seg.res; th = seg.theta;
+        tWin = 1; if isfield(mp,'TemporalWin') && ~isempty(mp.TemporalWin), tWin = mp.TemporalWin; end
+        try   % same temporal average of the ridge maps as the P4 run
+            ipS = ud.MD.getProcessIndex('FilopodiaSegmentationProcess',1,0);
+            if ~isempty(ipS) && tWin > 0 && ~isempty(rs) && ~isempty(th)
+                [~, rs, th] = loadFilopodiaRidge(ud.MD.processes_{ipS}.funParams_.OutputDirectory, fr, tWin);
+            end
+        catch
+        end
+        fm = detectFilopodiaMorph(img, bodyMask, mp, rs, th);
     end
     cmap = lines(7);
     for f = 1:numel(fm)

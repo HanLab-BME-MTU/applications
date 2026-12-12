@@ -12,6 +12,8 @@ function [filo, dbg] = previewFilopodiaMorph(MD, fr, varargin)
 % Uses the P1 channel and body mask (P1 must have been run for the frame) and
 % the bleed-through-corrected image. Any detectFilopodiaMorph parameter can be
 % given as a name/value pair.
+%   'TemporalWin', n  ridge maps are averaged over n frames on each side
+%   (default 1, i.e. 3 frames; 0 = this frame only). Same default as the P4 run.
 %   'Probe', [xBase yBase xTip yTip]  prints the detection statistic along that
 %   line (use the data cursor to read the coordinates of a missed filopodium)
 %   and says whether a seed was found near its base.
@@ -45,6 +47,11 @@ S = load(fn, vars{ismember(vars, {'bodyMask','res','theta'})});
 if ~isfield(S,'res'), S.res = []; end
 if ~isfield(S,'theta'), S.theta = []; end
 [img, info] = loadFilopodiaImage(MD, iChan, fr);
+% ridge maps averaged coherently over fr-TemporalWin..fr+TemporalWin, as in the P4 run
+tWin = 1; if isfield(p,'TemporalWin') && ~isempty(p.TemporalWin), tWin = p.TemporalWin; end
+if tWin > 0 && ~isempty(S.res) && ~isempty(S.theta)
+    [~, S.res, S.theta] = loadFilopodiaRidge(pr.funParams_.OutputDirectory, fr, tWin);
+end
 
 tic; [filo, dbg] = detectFilopodiaMorph(img, S.bodyMask, p, S.res, S.theta); tEl = toc;
 

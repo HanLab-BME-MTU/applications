@@ -476,6 +476,7 @@ linkB = getfielddef(p,'LinkBaseTol',12);
 linkT = getfielddef(p,'LinkTipTol',40);
 gapF  = getfielddef(p,'LinkGapFrames',2);
 needImg = ~getfielddef(mp,'UseSteerable',true);   % the image is only used without the steerable response
+tWin  = getfielddef(mp,'TemporalWin',1);          % frames on each side for the temporal (tensor) average of the ridge maps
 imgs = cell(1,nF);
 if needImg
     for t = 1:nF, imgs{t} = loadFilopodiaImage(movieData, iChan, t); end
@@ -488,14 +489,12 @@ morphProgress('start', nF);
 dq = parallel.pool.DataQueue;
 afterEach(dq, @(~) morphProgress('tick', nF));
 parfor t = 1:nF
-    fn = fullfile(segOutDir, sprintf('filoSeg_frame_%04d.mat', t));
     fm = [];
-    if exist(fn,'file') == 2
-        s = loadSegForMorph(fn);
-        if ~isempty(s.bodyMask) && (needImg || (~isempty(s.res) && ~isempty(s.theta)))
-            if needImg, im = imgs{t}; else, im = double(s.res); end   % placeholder: not used in steerable mode
-            fm = detectFilopodiaMorph(im, s.bodyMask, mp, s.res, s.theta);
-        end
+    % ridge maps averaged coherently over t-tWin..t+tWin (see loadFilopodiaRidge)
+    [bm, rs, th] = loadFilopodiaRidge(segOutDir, t, tWin);
+    if ~isempty(bm) && (needImg || (~isempty(rs) && ~isempty(th)))
+        if needImg, im = imgs{t}; else, im = double(rs); end   % placeholder: not used in steerable mode
+        fm = detectFilopodiaMorph(im, bm, mp, rs, th);
     end
     morphInfo{t} = fm;
     send(dq, 1);
