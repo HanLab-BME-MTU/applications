@@ -360,7 +360,8 @@ end
 % ridge maxima; weak = above LowPct; weak pixels are kept only when connected
 % to a strong one). Every ridge segment that comes within ConnectDist of the
 % cell becomes a filopodium candidate: its path is the longest geodesic from
-% the end nearest the cell, joined to the cell along its own direction. It is
+% its end nearer the cell, joined to the cell ONLY along its own direction
+% (or across the few-px rim margin). It is
 % then tested with the same calibrated line statistic as the traces (at least
 % MinRidgeFrac of the path significant; the tip is the last significant
 % point). Several filopodia fanning out of ONE protrusion are found this way.
@@ -421,11 +422,22 @@ if useSteer && gf(p,'RidgeCandidates',true)
             d1 = double(D1(li)); d1(~isfinite(d1)) = -1;
             [Lg, mt] = max(d1);
             if Lg < 2, continue; end
-            D2 = bwdistgeodesic(M, li(mt), 'quasi-euclidean');   % from the far end
-            on = find(abs(d1 + double(D2(li)) - Lg) < 0.5);      % pixels on the longest geodesic
-            [~, o2] = sort(d1(on));
-            P = double([rx(on(o2)), ry(on(o2))]);
+            % the segment's own two ends (geodesic diameter): A = farthest from
+            % the pixel nearest the cell, B = farthest from A. The path runs
+            % from the end that is closer to the cell. (Starting at the pixel
+            % nearest the cell is wrong when that pixel is in the middle of a
+            % segment: half the segment is lost and it gets joined sideways.)
+            D2 = bwdistgeodesic(M, li(mt), 'quasi-euclidean');   % from end A
+            d2 = double(D2(li)); d2(~isfinite(d2)) = -1;
+            [Lg, mb] = max(d2);                                  % end B
+            if Lg < 2, continue; end
+            D3 = bwdistgeodesic(M, li(mb), 'quasi-euclidean');   % from end B
+            d3 = double(D3(li));
+            on = find(abs(d2 + d3 - Lg) < 0.5);                  % pixels on the geodesic A..B
+            [~, o2] = sort(d3(on));
+            P = double([rx(on(o2)), ry(on(o2))]);                % B -> A
             if size(P,1) < 3, continue; end
+            if dOut(ry(mt), rx(mt)) < dOut(ry(mb), rx(mb)), P = flipud(P); end   % start at the end nearer the cell
             if size(P,1) >= 5, P = [movmean(P(:,1),5), movmean(P(:,2),5)]; end
             % STIFFNESS: a filopodium does not zigzag. Walking out from the
             % cell, the path is cut where any TortWin-px stretch is longer
@@ -451,7 +463,12 @@ if useSteer && gf(p,'RidgeCandidates',true)
                 end
             end
             if isempty(bpt)
-                [by, bx] = ind2sub([H W], double(nearIdx(min(max(round(P(1,2)),1),H), min(max(round(P(1,1)),1),W))));
+                % the segment does not point at the cell. Join to the nearest
+                % cell pixel only across a very small gap (the rim margin);
+                % a longer sideways join would invent a shaft that is not there.
+                pr = [min(max(round(P(1,1)),1),W), min(max(round(P(1,2)),1),H)];
+                if dOut(pr(2),pr(1)) > rimW + 2, continue; end
+                [by, bx] = ind2sub([H W], double(nearIdx(pr(2),pr(1))));
                 bpt = [bx by];
             end
             gapB = norm(bpt - P(1,:));
