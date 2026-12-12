@@ -53,9 +53,9 @@ ud.ddChannel = uidropdown(sp,'Items',shortNames,'ItemsData',1:numel(chanNames),'
 ud.ddChannel.Layout.Row=r; ud.ddChannel.Layout.Column=2;
 
 r=r+1; lbl(sp,r,'Filopodia from');
-srcNow = lower(gf(fp,'FilopodiaSource','punctum')); if ~any(strcmp(srcNow,{'punctum','morph'})), srcNow = 'punctum'; end
-ud.ddSource = uidropdown(sp,'Items',{'punctum','morph'},'Value',srcNow, ...
-    'Tooltip','punctum: tracked talin punctum = tip, shaft traced to the body. morph: filopodia from the steerable ridge response (no punctum needed); P2/P3 puncta become shaft adhesions');
+srcNow = lower(gf(fp,'FilopodiaSource','punctum')); if ~any(strcmp(srcNow,{'punctum','morph','hybrid'})), srcNow = 'punctum'; end
+ud.ddSource = uidropdown(sp,'Items',{'punctum','morph','hybrid'},'Value',srcNow, ...
+    'Tooltip','punctum: tracked talin punctum = tip, shaft traced to the body. morph: filopodia from the steerable ridge response (no punctum needed); P2/P3 puncta become shaft adhesions. hybrid: both, merged (dim shaft with a bright tip adhesion)');
 ud.ddSource.Layout.Row=r; ud.ddSource.Layout.Column=2;
 
 mp0 = gf(fp,'Morph',struct()); if ~isstruct(mp0), mp0 = struct(); end
@@ -190,7 +190,8 @@ end
 
 % tips present in this frame, taken from the P3 tracks (live, not from a
 % previous P4 run), then shaft-traced with the CURRENT parameters.
-if strcmp(p.FilopodiaSource,'morph')
+isHyb = strcmp(p.FilopodiaSource,'hybrid'); nMorphPrev = 0;
+if any(strcmp(p.FilopodiaSource,{'morph','hybrid'}))
     % morph source: the filopodia of this frame are detected live, exactly as
     % the P4 worker does per frame (linking over time happens only in the run)
     fm = [];
@@ -205,9 +206,12 @@ if strcmp(p.FilopodiaSource,'morph')
         plot(ud.ax,fm(f).tipPos(1),fm(f).tipPos(2),'.','Color',c,'MarkerSize',12);
         plot(ud.ax,fm(f).basePos(1),fm(f).basePos(2),'o','Color',c,'MarkerSize',4,'LineWidth',1);
     end
-    hold(ud.ax,'off');
-    title(ud.ax, sprintf('frame %d   morph filopodia=%d   (live preview, single frame)', fr, numel(fm)));
-    ud.ax.XTick=[]; ud.ax.YTick=[]; return;
+    nMorphPrev = numel(fm);
+    if ~isHyb
+        hold(ud.ax,'off');
+        title(ud.ax, sprintf('frame %d   morph filopodia=%d   (live preview, single frame)', fr, numel(fm)));
+        ud.ax.XTick=[]; ud.ax.YTick=[]; return;
+    end
 end
 tipXY = loadTipsAtFrame(ud.MD, iChan, fr);
 if isempty(tipXY)
@@ -235,7 +239,11 @@ for f = 1:numel(filo)
     end
 end
 hold(ud.ax,'off');
-title(ud.ax, sprintf('frame %d   traced=%d   merged=%d (x)   rejected=%d   (live preview)', fr, nAcc, nMrg, nRej));
+if isHyb
+    title(ud.ax, sprintf('frame %d   morph=%d   punctum tips: traced=%d merged=%d (x) rejected=%d   (hybrid; merging between the two happens in the run)', fr, nMorphPrev, nAcc, nMrg, nRej));
+else
+    title(ud.ax, sprintf('frame %d   traced=%d   merged=%d (x)   rejected=%d   (live preview)', fr, nAcc, nMrg, nRej));
+end
 ud.ax.XTick=[]; ud.ax.YTick=[];
 end
 

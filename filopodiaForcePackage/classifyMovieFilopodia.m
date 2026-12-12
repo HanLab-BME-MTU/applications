@@ -43,7 +43,14 @@ Sdet = load(detFile,'adhesionInfo'); adhesionInfo = Sdet.adhesionInfo;
 %       linked over time by their base. P2/P3 are unchanged: their talin
 %       puncta are then only the ADHESIONS, assigned to the filopodia they
 %       lie on (shaft adhesions).
-isMorph = strcmpi(getfielddef(p,'FilopodiaSource','punctum'),'morph');
+%   'hybrid': both. Morph filopodia AND tracked punctum tips, each traced its
+%       own way, then merged by the usual rule (a tip lying on a longer
+%       filopodium's shaft belongs to it). Recovers filopodia whose shaft is
+%       too dim for the ridge detector but whose tip adhesion is bright, and
+%       lengthens a morph stub to the tip punctum beyond it.
+srcMode  = lower(getfielddef(p,'FilopodiaSource','punctum'));
+isMorph  = any(strcmp(srcMode,{'morph','hybrid'}));
+isHybrid = strcmp(srcMode,'hybrid');
 morphInfo = {};
 shaftSrc = adhesionInfo;          % puncta that can be assigned to shafts
 
@@ -84,8 +91,24 @@ for t = 1:nF
 end
 
 %% morph source: detect filopodia per frame and link them over time
+fromMorph = false(1, numel(adhesionTracks));   % per track: morph filopodium (true) or tracked punctum (false)
 if isMorph
+    punctaTracks = adhesionTracks;
     [adhesionTracks, morphInfo] = morphDetectAndLink(movieData, iChan, segOutDir, p, nF, distByFrame);
+    fromMorph = true(1, numel(adhesionTracks));
+    if isHybrid
+        % append the P3 punctum tracks (same fields; ids offset so they stay unique)
+        nM = numel(adhesionTracks);
+        for i = 1:numel(punctaTracks)
+            adhesionTracks(nM+i).trackId = 100000 + punctaTracks(i).trackId;
+            adhesionTracks(nM+i).frames  = punctaTracks(i).frames;
+            adhesionTracks(nM+i).featIdx = punctaTracks(i).featIdx;
+            adhesionTracks(nM+i).pos     = double(punctaTracks(i).pos);
+            adhesionTracks(nM+i).dist    = double(punctaTracks(i).dist);
+        end
+        fromMorph = [true(1,nM), false(1,numel(punctaTracks))];
+        fprintf('Hybrid source: %d morph filopodium tracks + %d punctum tracks.\n', nM, numel(punctaTracks));
+    end
     tracksFinalAll = tracksFinalAll([]);     % u-track tracks are puncta, not filopodia: no tip-track overlay
 end
 
@@ -147,21 +170,24 @@ for f = 1:nTip
 end
 tr1 = repmat({[]},1,nTip);             % per tip: struct array over its frames
 for f = 1:nTip, tr1{f} = repmat(struct('ok',false,'path',[],'L',NaN,'ang',NaN,'mode','none','support',NaN), numel(tipTracks(f).frames),1); end
-if isMorph, fprintf('Morph source: shafts are the per-frame filopodium traces.\n'); end
+tipFromMorph = fromMorph(tipIdx);
+if isMorph, fprintf('Morph source: shafts of morph filopodia are their per-frame traces.\n'); end
 fprintf('Pass A: tracing shafts for %d tip tracks over %d frames...\n', nTip, nF);
 progressText(0,'Pass A: shaft tracing','Filopodia P4 pass A');
 for t = 1:nF
     if ~isempty(obs{t}) && ~isempty(bodyByFrame{t})
         xy = zeros(size(obs{t},1),2);  % double
         for q = 1:size(obs{t},1), xy(q,:) = double(tipTracks(obs{t}(q,1)).pos(obs{t}(q,2),:)); end
-        if isMorph
-            % shaft = the filopodium P2 traced for this tip (path stored base ->
-            % tip; P4 paths run tip -> base). Frames where the track was
-            % gap-closed have no detection and get the persistent base below.
+        isM = tipFromMorph(obs{t}(:,1)); isM = isM(:);
+        if any(isM)
+            % morph tracks: shaft = the filopodium traced in this frame (path
+            % stored base -> tip; P4 paths run tip -> base). Frames where the
+            % track was gap-closed have no detection and get the persistent
+            % base below.
             fm = []; if t <= numel(morphInfo), fm = morphInfo{t}; end
             if ~isempty(fm)
                 mt = cat(1, fm.tipPos);
-                for q = 1:size(obs{t},1)
+                for q = find(isM)'
                     [dm, km] = min(hypot(mt(:,1)-xy(q,1), mt(:,2)-xy(q,2)));
                     if dm > 2, continue; end
                     Pm = flipud(double(fm(km).path));
@@ -169,11 +195,15 @@ for t = 1:nF
                         'ang',atan2(Pm(end,2)-Pm(1,2), Pm(end,1)-Pm(1,1)),'mode','morph','support',NaN);
                 end
             end
-        else
-        o = traceFilopodiaShafts(xy, bodyByFrame{t}, thetaByFrame{t}, resByFrame{t}, shaftByFrame_{t}, pw);
-        for q = 1:size(obs{t},1)
-            tr1{obs{t}(q,1)}(obs{t}(q,2)) = struct('ok',o(q).ok,'path',o(q).path,'L',o(q).L,'ang',o(q).ang,'mode',o(q).mode,'support',NaN);
         end
+        qp = find(~isM)';
+        if ~isempty(qp)
+            % punctum tracks: shaft traced from the tip to the body
+            o = traceFilopodiaShafts(xy(qp,:), bodyByFrame{t}, thetaByFrame{t}, resByFrame{t}, shaftByFrame_{t}, pw);
+            for a = 1:numel(qp)
+                q = qp(a);
+                tr1{obs{t}(q,1)}(obs{t}(q,2)) = struct('ok',o(a).ok,'path',o(a).path,'L',o(a).L,'ang',o(a).ang,'mode',o(a).mode,'support',NaN);
+            end
         end
     end
     progressText(t/nF,'Pass A: shaft tracing');
@@ -270,7 +300,7 @@ fprintf('Persistent base: %d filopodium-frames re-attached to their track''s bas
 % across dark background has low support whatever its length, so tracks are
 % rejected on this evidence (MinShaftSupport) instead of a tight length cap.
 minSup = getfielddef(p,'MinShaftSupport',0.5);
-if isMorph, minSup = 0; end      % morph traces already passed their own (null-calibrated) ridge evidence test
+% (not applied to morph tracks: they already passed their own null-calibrated ridge evidence test)
 for f = 1:nTip
     for j = 1:numel(tr1{f})
         if tr1{f}(j).ok
@@ -298,7 +328,7 @@ for f = 1:nTip
     T = tr1{f}; okj = find([T.ok]);
     if isempty(okj) || numel(okj)/numel(T) < reachFrac, continue; end
     sup = [T(okj).support]; sup = sup(isfinite(sup));
-    if ~isempty(sup) && median(sup) < minSup, nLowSup = nLowSup + 1; continue; end
+    if ~tipFromMorph(f) && ~isempty(sup) && median(sup) < minSup, nLowSup = nLowSup + 1; continue; end
     keep(f) = true; supC{f} = [T(okj).support];
     fr{f} = tipTracks(f).frames(okj);
     tipP{f} = double(tipTracks(f).pos(okj,:));
@@ -427,7 +457,7 @@ if ~isempty(acceptIdx)&&~isempty(tracksFinalAll)
 else, tipTrks=tracksFinalAll([]); end
 
 tipTracks = tipTrks; %#ok
-filopodiaSource = 'punctum'; if isMorph, filopodiaSource = 'morph'; end
+filopodiaSource = srcMode;
 save(outFile,'filopodia','tipTracks','roleByTrack','posByFrame','shaftByFrame','filopodiaSource','morphInfo','-v7.3');
 fprintf('Classification done: %d filopodia (of %d tip-eligible tracks).\n', numel(filopodia), numel(tipIdx));
 end
