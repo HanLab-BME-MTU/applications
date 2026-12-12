@@ -482,18 +482,26 @@ if useSteer && gf(p,'RidgeCandidates',true)
             kq = min(size(P,1), 15); u = P(1,:) - P(kq,:); nu = norm(u); bpt = [];
             if nu > 0
                 u = u/nu;
-                for q = 1:ceil(cEff) + 2
+                % Only the part of the extension that runs in the open (beyond
+                % the rim zone) counts against the allowed gap: next to the
+                % cell the ridge evidence is suppressed on purpose, so a
+                % filopodium lying along the cell edge cannot show there. The
+                % whole extension is limited to MaxConnect.
+                nOpen = 0;
+                for q = 1:ceil(maxConn) + 2
                     pt = P(1,:) + q*u; xi = round(pt(1)); yi = round(pt(2));
                     if xi < 1 || yi < 1 || xi > W || yi > H, break; end
                     if body(yi,xi), bpt = pt; break; end
+                    if dOut(yi,xi) > rimW + 2, nOpen = nOpen + 1; if nOpen > cEff + 2, break; end, end
                 end
             end
             if isempty(bpt)
-                % the segment does not point at the cell. Join to the nearest
-                % cell pixel only across a very small gap (the rim margin);
-                % a longer sideways join would invent a shaft that is not there.
+                % the piece does not point at the cell. Join to the nearest
+                % cell pixel only if its near end is within ConnectDist (the
+                % base value, not the length-scaled one): a longer sideways
+                % join would invent a shaft that is not there.
                 pr = [min(max(round(P(1,1)),1),W), min(max(round(P(1,2)),1),H)];
-                if dOut(pr(2),pr(1)) > rimW + 2
+                if dOut(pr(2),pr(1)) > cDist
                     fate{si} = sprintf('ridge piece (%.0f px straight%s) does not reach the cell: its near end is %.0f px away and its extension misses the cell within %.0f px', Lseg, cutNote, dOut(pr(2),pr(1)), cEff);
                     continue;
                 end
@@ -501,7 +509,7 @@ if useSteer && gf(p,'RidgeCandidates',true)
                 bpt = [bx by];
             end
             gapB = norm(bpt - P(1,:));
-            if gapB > cEff + 2, fate{si} = sprintf('ridge piece (%.0f px straight%s): join to the cell would be %.0f px (> %.0f allowed)', Lseg, cutNote, gapB, cEff); continue; end
+            if gapB > maxConn + 2, fate{si} = sprintf('ridge piece (%.0f px straight%s): join to the cell would be %.0f px (> MaxConnect)', Lseg, cutNote, gapB); continue; end
             nIn = max(1, round(gapB/st));
             P = [bpt + ((0:nIn-1)'/nIn).*(P(1,:) - bpt); P]; %#ok<AGROW>
             % test with the calibrated line statistic; tip = last significant point
