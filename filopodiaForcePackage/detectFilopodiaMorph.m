@@ -380,6 +380,7 @@ if useSteer && gf(p,'RidgeCandidates',true)
         ridge = bwmorph(ridge, 'bridge') & ~body;
         ridge = bwareaopen(ridge, max(3, round(0.5*minL)), 8);
         dbg.ridgeMask = ridge;
+        if nargout > 1, dbg.R = R; dbg.strongMask = strong; dbg.weakMask = weak; dbg.tHi = tHi; dbg.tLo = tLo; end
         CCr = bwconncomp(ridge, 8);
         [~, nearIdx] = bwdist(body);
         for c = 1:CCr.NumObjects

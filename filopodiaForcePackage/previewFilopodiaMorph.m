@@ -15,6 +15,9 @@ function [filo, dbg] = previewFilopodiaMorph(MD, fr, varargin)
 %   'Probe', [xBase yBase xTip yTip]  prints the detection statistic along that
 %   line (use the data cursor to read the coordinates of a missed filopodium)
 %   and says whether a seed was found near its base.
+%   'ShowRidge', true  opens a second figure with the steerable response as the
+%   detector sees it and the ridge pixels: red = strong, green = kept by
+%   hysteresis, yellow = weak only. Zoom is linked to the first figure.
 %   'Probe', 'click'  the same, but you click the points on the figure (base
 %   first, then along the filopodium to the tip; Enter to finish). 'toCell' in
 %   the printout is the distance of each point from the body mask (0 = on it).
@@ -24,9 +27,11 @@ function [filo, dbg] = previewFilopodiaMorph(MD, fr, varargin)
 
 if ischar(MD) || isstring(MD), MD = MovieData.load(char(MD)); end
 if nargin < 2 || isempty(fr), fr = max(1, round(MD.nFrames_/2)); end
-p = struct(); probe = [];
+p = struct(); probe = []; showRidge = false;
 for k = 1:2:numel(varargin)
-    if strcmpi(varargin{k},'Probe'), probe = varargin{k+1}; else, p.(varargin{k}) = varargin{k+1}; end
+    if strcmpi(varargin{k},'Probe'), probe = varargin{k+1};
+    elseif strcmpi(varargin{k},'ShowRidge'), showRidge = varargin{k+1};
+    else, p.(varargin{k}) = varargin{k+1}; end
 end
 
 ip = MD.getProcessIndex('FilopodiaSegmentationProcess',1,0);
@@ -101,6 +106,21 @@ for iSeg = 1:size(probe,1)-1
     fprintf('(* = above threshold. A row of * means the signal is detectable and the problem is seeding or direction; few * means the signal is too weak for these scales.)\n');
 end
 hold(ax,'off');
+if showRidge && isfield(dbg,'R')
+    % what the detector sees: the (rim-gated) steerable response, with the
+    % ridge pixels after non-maximum suppression. yellow = weak, red = strong,
+    % green = kept by hysteresis (weak connected to strong).
+    figure('Color','w'); ax2 = axes;
+    rv = dbg.R(dbg.R > 0);
+    imshow(dbg.R, [0 prctile(rv, 99.5)], 'Parent', ax2); hold(ax2,'on');
+    for b = 1:numel(B), plot(ax2, B{b}(:,2), B{b}(:,1), 'c-', 'LineWidth', 1); end
+    [yy,xx] = find(dbg.weakMask & ~dbg.ridgeMask); plot(ax2, xx, yy, '.', 'Color', [1 0.9 0], 'MarkerSize', 3);
+    [yy,xx] = find(dbg.ridgeMask);  plot(ax2, xx, yy, '.', 'Color', [0 0.9 0], 'MarkerSize', 4);
+    [yy,xx] = find(dbg.strongMask); plot(ax2, xx, yy, '.', 'Color', [1 0 0], 'MarkerSize', 4);
+    hold(ax2,'off');
+    title(ax2, sprintf('steerable response (frame %d): red = strong (> %.3g), green = kept by hysteresis, yellow = weak only (> %.3g)', fr, dbg.tHi, dbg.tLo), 'Interpreter','none');
+    linkaxes([ax ax2]);
+end
 nB = nnz(strcmp({filo.seedType},'bump')); nR = nnz(strcmp({filo.seedType},'ridge'));
 title(ax, sprintf('frame %d: %d filopodia (%d from bumps, %d from edge scan, %d from ridge segments), %.1f s', ...
     fr, numel(filo), nB, numel(filo)-nB-nR, nR, tEl), 'Interpreter','none');
