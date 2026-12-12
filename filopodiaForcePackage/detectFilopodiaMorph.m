@@ -413,15 +413,19 @@ if useSteer && gf(p,'RidgeCandidates',true)
         for c = 1:CCr.NumObjects
             ix = CCr.PixelIdxList{c};
             [dmin, m] = min(dOut(ix));
-            if dmin > cDist, continue; end                       % not attached to the cell
             [ry, rx] = ind2sub([H W], ix);
+            % every ridge segment is logged (position = its pixel nearest the
+            % cell) with the reason it was kept or dropped, for the Probe
+            seeds(end+1,:) = [rx(m) ry(m)]; sdir(end+1,1) = NaN; stype{end+1,1} = 'ridge'; %#ok<AGROW>
+            fate{end+1,1} = ''; si = size(seeds,1); %#ok<AGROW>
+            if dmin > cDist, fate{si} = sprintf('ridge segment of %d px, %.0f px from the cell (> ConnectDist %.0f): not attached', numel(ix), dmin, cDist); continue; end
             r0 = max(1, min(ry)-1); c0 = max(1, min(rx)-1);
             M = false(min(H, max(ry)+1) - r0 + 1, min(W, max(rx)+1) - c0 + 1);
             li = sub2ind(size(M), ry - r0 + 1, rx - c0 + 1); M(li) = true;
             D1 = bwdistgeodesic(M, li(m), 'quasi-euclidean');    % from the end nearest the cell
             d1 = double(D1(li)); d1(~isfinite(d1)) = -1;
             [Lg, mt] = max(d1);
-            if Lg < 2, continue; end
+            if Lg < 2, fate{si} = 'ridge segment too small'; continue; end
             % the segment's own two ends (geodesic diameter): A = farthest from
             % the pixel nearest the cell, B = farthest from A. The path runs
             % from the end that is closer to the cell. (Starting at the pixel
@@ -430,13 +434,14 @@ if useSteer && gf(p,'RidgeCandidates',true)
             D2 = bwdistgeodesic(M, li(mt), 'quasi-euclidean');   % from end A
             d2 = double(D2(li)); d2(~isfinite(d2)) = -1;
             [Lg, mb] = max(d2);                                  % end B
-            if Lg < 2, continue; end
+            if Lg < 2, fate{si} = 'ridge segment too small'; continue; end
             D3 = bwdistgeodesic(M, li(mb), 'quasi-euclidean');   % from end B
             d3 = double(D3(li));
             on = find(abs(d2 + d3 - Lg) < 0.5);                  % pixels on the geodesic A..B
             [~, o2] = sort(d3(on));
             P = double([rx(on(o2)), ry(on(o2))]);                % B -> A
-            if size(P,1) < 3, continue; end
+            if size(P,1) < 3, fate{si} = 'ridge segment too small'; continue; end
+            LgFull = Lg;
             if dOut(ry(mt), rx(mt)) < dOut(ry(mb), rx(mb)), P = flipud(P); end   % start at the end nearer the cell
             if size(P,1) >= 5, P = [movmean(P(:,1),5), movmean(P(:,2),5)]; end
             % STIFFNESS: a filopodium does not zigzag. Walking out from the
@@ -451,7 +456,8 @@ if useSteer && gf(p,'RidgeCandidates',true)
                 if (cumL(q2) - cumL(q)) > maxTort*hypot(P(q2,1)-P(q,1), P(q2,2)-P(q,2)), cutAt = q; break; end
             end
             P = P(1:cutAt,:);
-            if size(P,1) < 3, continue; end
+            if size(P,1) < 3, fate{si} = sprintf('ridge segment (%.0f px) zigzags right at its start (MaxTort %.2f)', LgFull, maxTort); continue; end
+            cutNote = ''; if cutAt < numel(cumL), cutNote = sprintf(', cut at %.0f of %.0f px for zigzag', cumL(cutAt), cumL(end)); end
             % join to the cell: along the segment's own direction, else nearest cell pixel
             kq = min(size(P,1), 6); u = P(1,:) - P(kq,:); nu = norm(u); bpt = [];
             if nu > 0
@@ -467,12 +473,15 @@ if useSteer && gf(p,'RidgeCandidates',true)
                 % cell pixel only across a very small gap (the rim margin);
                 % a longer sideways join would invent a shaft that is not there.
                 pr = [min(max(round(P(1,1)),1),W), min(max(round(P(1,2)),1),H)];
-                if dOut(pr(2),pr(1)) > rimW + 2, continue; end
+                if dOut(pr(2),pr(1)) > rimW + 2
+                    fate{si} = sprintf('ridge segment (%.0f px%s) does not point at the cell: its near end is %.0f px away and its extension misses the cell within ConnectDist', LgFull, cutNote, dOut(pr(2),pr(1)));
+                    continue;
+                end
                 [by, bx] = ind2sub([H W], double(nearIdx(pr(2),pr(1))));
                 bpt = [bx by];
             end
             gapB = norm(bpt - P(1,:));
-            if gapB > cDist + 2, continue; end
+            if gapB > cDist + 2, fate{si} = sprintf('ridge segment (%.0f px%s): join to the cell would be %.0f px (> ConnectDist)', LgFull, cutNote, gapB); continue; end
             nIn = max(1, round(gapB/st));
             P = [bpt + ((0:nIn-1)'/nIn).*(P(1,:) - bpt); P]; %#ok<AGROW>
             % test with the calibrated line statistic; tip = last significant point
@@ -483,19 +492,20 @@ if useSteer && gf(p,'RidgeCandidates',true)
             end
             sig = zz >= thrHi;
             lastS = find(sig, 1, 'last');
-            if isempty(lastS), continue; end
+            if isempty(lastS), fate{si} = sprintf('ridge segment (%.0f px%s): no significant line signal along it (max z %.1f, threshold %.1f)', LgFull, cutNote, max(zz), thrHi); continue; end
             fracS = nnz(sig)/max(nnz(isfinite(zz(1:lastS))), 1);
             P = P(1:min(n, lastS+2),:);
             Lp = sum(hypot(diff(P(:,1)), diff(P(:,2))));
-            if Lp < minL || fracS < minFrac, continue; end
+            if Lp < minL, fate{si} = sprintf('ridge candidate too short: %.0f px to its last significant point (< MinLen %.0f)%s', Lp, minL, cutNote); continue; end
+            if fracS < minFrac, fate{si} = sprintf('ridge candidate (%.0f px%s): only %.0f%% of it significant (< MinRidgeFrac)', Lp, cutNote, 100*fracS); continue; end
             reach = max(dOut(sub2ind([H W], min(max(round(P(:,2)),1),H), min(max(round(P(:,1)),1),W))));
-            if reach < max(minReach, rFrac*Lp), continue; end
+            if reach < max(minReach, rFrac*Lp), fate{si} = sprintf('ridge candidate (%.0f px) never more than %.1f px from the cell', Lp, reach); continue; end
             k = numel(filo) + 1;
             filo(k).basePos = P(1,:); filo(k).tipPos = P(end,:); filo(k).path = P;
             filo(k).L = Lp; filo(k).ang = atan2(P(end,2)-P(1,2), P(end,1)-P(1,1));
             filo(k).score = mean(zz(sig))/thrHi; filo(k).fracSignal = fracS; filo(k).seedType = 'ridge';
-            seeds(end+1,:) = P(1,:); sdir(end+1,1) = filo(k).ang; stype{end+1,1} = 'ridge'; %#ok<AGROW>
-            fate{end+1,1} = sprintf('kept (L = %.0f px)', Lp); seedOf(k,1) = size(seeds,1); %#ok<AGROW>
+            seeds(si,:) = P(1,:); sdir(si,1) = filo(k).ang;
+            fate{si} = sprintf('kept (L = %.0f px%s)', Lp, cutNote); seedOf(k,1) = si;
         end
         dbg.seeds = seeds; dbg.seedDir = sdir; dbg.seedType = stype;
     end

@@ -53,7 +53,11 @@ lo = prctile(img(:),1); hi = prctile(img(:),99.7);
 imshow(img, [lo hi], 'Parent', ax); hold(ax,'on');
 B = bwboundaries(S.bodyMask);
 for b = 1:numel(B), plot(ax, B{b}(:,2), B{b}(:,1), 'c-', 'LineWidth', 1); end
-if ~isempty(dbg.seeds), plot(ax, dbg.seeds(:,1), dbg.seeds(:,2), '+', 'Color', [0.6 0.6 0.6], 'MarkerSize', 5); end
+if ~isempty(dbg.seeds)
+    notR = true(size(dbg.seeds,1),1);
+    if isfield(dbg,'seedType') && numel(dbg.seedType) == numel(notR), notR = ~strcmp(dbg.seedType(:),'ridge'); end
+    plot(ax, dbg.seeds(notR,1), dbg.seeds(notR,2), '+', 'Color', [0.6 0.6 0.6], 'MarkerSize', 5);   % boundary seeds only
+end
 cm = lines(7);
 for k = 1:numel(filo)
     c = cm(mod(k-1,7)+1,:);
@@ -88,11 +92,25 @@ for iSeg = 1:size(probe,1)-1
         [dsd, ks] = min(hypot(dbg.seeds(:,1)-b0(1), dbg.seeds(:,2)-b0(2)));
         fprintf('nearest seed is %.1f px from the base, at (%.0f,%.0f).\n', dsd, dbg.seeds(ks,:));
         if iSeg == 1 && isfield(dbg,'seedFate') && ~isempty(dbg.seedFate)
-            dAll = hypot(dbg.seeds(:,1)-b0(1), dbg.seeds(:,2)-b0(2));
-            fprintf('seeds within 15 px of the base (true direction %.0f deg):\n', rad2deg(a0));
+            % candidates (boundary seeds and ridge segments) within 15 px of
+            % ANY point of the clicked line, with what happened to each
+            cl = [0; cumsum(hypot(diff(probe(:,1)), diff(probe(:,2))))];
+            np = max(2, ceil(cl(end)/3));
+            [clu, iu] = unique(cl);
+            if numel(clu) >= 2
+                qx = interp1(clu, probe(iu,1), linspace(0, clu(end), np)); qy = interp1(clu, probe(iu,2), linspace(0, clu(end), np));
+            else
+                qx = probe(1,1); qy = probe(1,2);
+            end
+            dAll = min(hypot(dbg.seeds(:,1) - qx(:)', dbg.seeds(:,2) - qy(:)'), [], 2);
+            fprintf('candidates within 15 px of the clicked line (true direction at the base %.0f deg):\n', rad2deg(a0));
             for kk = find(dAll <= 15)'
-                fprintf('   (%.0f,%.0f) %s seed, %.1f px away, direction %.0f deg (%.0f deg off): %s\n', dbg.seeds(kk,:), dbg.seedType{kk}, dAll(kk), ...
-                    rad2deg(dbg.seedDir(kk)), rad2deg(atan2(sin(dbg.seedDir(kk)-a0), cos(dbg.seedDir(kk)-a0))), dbg.seedFate{kk});
+                if isfinite(dbg.seedDir(kk))
+                    dtxt = sprintf('direction %.0f deg (%.0f deg off)', rad2deg(dbg.seedDir(kk)), rad2deg(atan2(sin(dbg.seedDir(kk)-a0), cos(dbg.seedDir(kk)-a0))));
+                else
+                    dtxt = 'no direction';
+                end
+                fprintf('   (%.0f,%.0f) %s, %.1f px from the line, %s: %s\n', dbg.seeds(kk,:), dbg.seedType{kk}, dAll(kk), dtxt, dbg.seedFate{kk});
             end
         end
     else
