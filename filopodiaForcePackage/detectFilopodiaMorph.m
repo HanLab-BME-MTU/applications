@@ -61,7 +61,7 @@ function [filo, dbg] = detectFilopodiaMorph(img, bodyMask, p, res, theta)
 %   Scales [6 3; 12 4; 20 6] (rows [LookAhead SideOffset]; the contrast is
 %   z-scored per scale and the maximum over scales is used), Step 2, AngleTol 15 (deg), SeedAngleTol 60, MaxDev 60, TurnRate 1.5 (deg/px),
 %   MaxGap 10, MinLen 6, MaxLen 400, BumpRadius 12, BoundaryStep 3,
-%   SeedMinSep 8, BaseMinSep 8, ReachFrac 0, MinReach 5, BodyCross 30,
+%   SeedMinSep 8, BaseMinSep 8, ReachFrac 0, MinReach 5, BodyCross 0 (px a trace may pass over the cell; 0 = never),
 %   NullPct 99, LowPct 90, MergeDist 4, RimWidth 6, AheadClearFrac 0
 %   (0 = off), CrossDist 2, TipPct (= NullPct; background percentile for the
 %   1-px tip extension), RidgeCandidates true, ConnectDist 12 (px; a ridge
@@ -98,7 +98,7 @@ sSep = gf(p,'SeedMinSep',8);    bSep = gf(p,'BaseMinSep',8);  rFrac = gf(p,'Reac
 pHi  = gf(p,'NullPct',99);      pLo  = gf(p,'LowPct',90);     mrg = gf(p,'MergeDist',4);
 rimW = gf(p,'RimWidth',6);      aheadF = gf(p,'AheadClearFrac',0);  xDist = gf(p,'CrossDist',2);
 resumeF = gf(p,'ResumeFactor',1.5);
-bCross = gf(p,'BodyCross',30);        tRate = gf(p,'TurnRate',1.5);
+bCross = gf(p,'BodyCross',0);        tRate = gf(p,'TurnRate',1.5);
 
 filo = struct('basePos',{},'tipPos',{},'path',{},'L',{},'ang',{},'score',{},'fracSignal',{},'seedType',{});
 dbg = struct('thrHi',NaN,'thrLo',NaN,'seeds',zeros(0,2),'nullN',0,'scales',[],'zfun',[],'steerable',false,'seedDir',[],'seedType',{{}},'seedFate',{{}});
@@ -312,6 +312,7 @@ for q = 1:size(seeds,1)
         if ixp < 2 || iyp < 2 || ixp > W-1 || iyp > H-1, break; end
         len = len + st;
         if ~useSteer && len > 6 && body(iyp,ixp), break; end    % raw contrast is defined inside the cell: stop there
+        if bCross <= 0 && len > 6 && body(iyp,ixp), break; end   % a trace never passes over the cell (unless BodyCross > 0)
         path(end+1,:) = pos; %#ok<AGROW>
         if best >= thrHi, lastSigN = size(path,1); end
     end
