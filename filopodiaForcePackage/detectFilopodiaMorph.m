@@ -68,6 +68,8 @@ function [filo, dbg] = detectFilopodiaMorph(img, bodyMask, p, res, theta)
 %   segment this close to the cell is joined to it), MinRidgeFrac 0.5,
 %   MaxTort 1.15 and TortWin 20 (a ridge path is cut where a TortWin-px
 %   stretch is longer than MaxTort x its chord),
+%   CohLen 10 and CohSigma 3 (px; half-length of the line average and
+%   smoothing of the orientation field for the coherence-enhanced response),
 %   StrongScore 1.5 (score above which a candidate may share a base region
 %   with a better one), NullQuietFrac 0.5 (fraction of the far field, the
 %   part with the least ridge energy, used for the background null),
@@ -365,22 +367,46 @@ end
 if useSteer && gf(p,'RidgeCandidates',true)
     cDist = gf(p,'ConnectDist',12); minFrac = gf(p,'MinRidgeFrac',0.5);
     maxTort = gf(p,'MaxTort',1.15); tortWin = gf(p,'TortWin',20);
+    % COHERENCE-ENHANCED RESPONSE E. The raw response of a faint filopodium
+    % is broken into short pieces, and noise gives pieces just as strong, so
+    % pixel-wise thresholds cannot tell them apart. What differs is alignment
+    % over distance. (1) The orientation field is smoothed as a tensor
+    % (R cos2theta, R sin2theta; Gaussian CohSigma), so that a gap in a line
+    % inherits the orientation of the line around it. (2) E at a pixel is the
+    % mean, over +/-CohLen px along that orientation, of the response oriented
+    % the same way (R cos^2(theta - orientation)). A line that continues
+    % across gaps keeps a high E in the gaps; isotropic noise averages out.
+    % NMS and hysteresis are then done on E.
+    hC = gf(p,'CohLen',10); sC = gf(p,'CohSigma',3);
+    Tq = T; Tq(~isfinite(Tq)) = 0;
+    Ts = 0.5*atan2(imgaussfilt(R.*sin(2*Tq), sC), imgaussfilt(R.*cos(2*Tq), sC));
+    idxE = find(~body & dOut > eMrg);
+    [yE, xE] = ind2sub([H W], idxE);
+    cE = cos(Ts(idxE)); sE = sin(Ts(idxE)); c2E = cos(2*Ts(idxE)); s2E = sin(2*Ts(idxE));
+    accE = zeros(numel(idxE),1); tE = -hC:2:hC;
+    for tq = tE
+        Xq = xE + tq*cE; Yq = yE + tq*sE;
+        vq = 0.5*(FR(Yq,Xq) + FRa(Yq,Xq).*c2E + FRb(Yq,Xq).*s2E);
+        vq(~isfinite(vq)) = 0;
+        accE = accE + vq;
+    end
+    E = zeros(H,W); E(idxE) = accE/numel(tE);
     [XX,YY] = meshgrid(1:W, 1:H);
-    nx = cos(T + pi/2); ny = sin(T + pi/2); nx(~isfinite(nx)) = 0; ny(~isfinite(ny)) = 0;
-    R1 = interp2(R, XX + nx, YY + ny, 'linear', 0);
-    R2 = interp2(R, XX - nx, YY - ny, 'linear', 0);
-    isMax = R > 0 & R >= R1 & R >= R2;
-    bv = sort(R(bgIdx(isMax(bgIdx))));
+    nx = cos(Ts + pi/2); ny = sin(Ts + pi/2);
+    R1 = interp2(E, XX + nx, YY + ny, 'linear', 0);
+    R2 = interp2(E, XX - nx, YY - ny, 'linear', 0);
+    isMax = E > 0 & E >= R1 & E >= R2;
+    bv = sort(E(bgIdx(isMax(bgIdx))));
     if numel(bv) >= 50
         tHi = bv(max(1, round(pHi/100*numel(bv))));
         pWeak = min(pLo, pHi - 9);                               % weak must stay clearly below strong, whatever NullPct is
         tLo = bv(max(1, round(max(pWeak,1)/100*numel(bv))));
-        weak = isMax & R > tLo;  strong = isMax & R > tHi;
+        weak = isMax & E > tLo;  strong = isMax & E > tHi;
         ridge = imreconstruct(strong, weak, 8);                 % hysteresis
         ridge = bwmorph(ridge, 'bridge') & ~body;
         ridge = bwareaopen(ridge, max(3, round(0.5*minL)), 8);
         dbg.ridgeMask = ridge;
-        if nargout > 1, dbg.R = R; dbg.strongMask = strong; dbg.weakMask = weak; dbg.tHi = tHi; dbg.tLo = tLo; end
+        if nargout > 1, dbg.R = E; dbg.strongMask = strong; dbg.weakMask = weak; dbg.tHi = tHi; dbg.tLo = tLo; end
         CCr = bwconncomp(ridge, 8);
         [~, nearIdx] = bwdist(body);
         for c = 1:CCr.NumObjects
