@@ -12,12 +12,24 @@ function migrateFilopodiaTrackingParams(MLPath)
 % u-track engine afterwards. Only the parameters are updated here.
 % Sangyoon J. Han / 2026
 
-if isa(MLPath,'MovieList'), ML = MLPath; else, ML = MovieList.load(MLPath,'askUser',false); end
-ML.sanityCheck;
+% A MovieData (object or movieData.mat path) is accepted too.
+ML = [];
+if isa(MLPath,'MovieData')
+    movies = {MLPath};
+elseif isa(MLPath,'MovieList')
+    ML = MLPath; ML.sanityCheck; movies = ML.movies_;
+else
+    S0 = load(char(MLPath)); f0 = fieldnames(S0);
+    if isa(S0.(f0{1}),'MovieData')
+        movies = {MovieData.load(char(MLPath))};
+    else
+        ML = MovieList.load(char(MLPath),'askUser',false); ML.sanityCheck; movies = ML.movies_;
+    end
+end
 
-n = numel(ML.movies_); nFixed = 0;
+n = numel(movies); nFixed = 0;
 for k = 1:n
-    MD = ML.movies_{k};
+    MD = movies{k};
     ip = MD.getProcessIndex('FilopodiaTrackingProcess',1,0);
     if isempty(ip), continue; end
     proc = MD.processes_{ip};
@@ -77,6 +89,6 @@ for k = 1:n
     nFixed = nFixed + 1;
     fprintf('movie %d: migrated to u-track tracking (process rebuilt)\n', k);
 end
-try, ML.save(); catch, end %#ok<CTCH>
+if ~isempty(ML), try, ML.save(); catch, end, end %#ok<CTCH>
 fprintf('Done: %d/%d movies migrated.\n', nFixed, n);
 end

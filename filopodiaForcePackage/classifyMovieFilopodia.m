@@ -34,7 +34,20 @@ segOutDir = segProc.funParams_.OutputDirectory;
 
 detFile = detProc.outFilePaths_{1,iChan};
 if isempty(detFile)||exist(detFile,'file')~=2, detFile = fullfile(detProc.funParams_.OutputDirectory,'filoDetection.mat'); end
-Sdet = load(detFile,'adhesionInfo'); adhesionInfo = Sdet.adhesionInfo;
+srcMode0 = lower(getfielddef(p,'FilopodiaSource','punctum'));
+if exist(detFile,'file')==2 && ismember('adhesionInfo', who('-file', detFile))
+    Sdet = load(detFile,'adhesionInfo'); adhesionInfo = Sdet.adhesionInfo;
+elseif strcmp(srcMode0,'morph')
+    % morph filopodia do not need P2; its puncta are only used as shaft adhesions
+    adhesionInfo = {};
+    warning('FilopodiaClassification:noAdhesionInfo', ...
+        ['The P2 output of this movie has no adhesionInfo (P2 was run in ''tip'' mode or with an older version). ' ...
+         'Filopodia are detected anyway (morph), but they will have NO shaft adhesions. Force-run P2 (DetectMode auto) to get them.']);
+else
+    error('FilopodiaClassification:noAdhesionInfo', ...
+        ['The P2 output of this movie has no adhesionInfo (P2 was run in ''tip'' mode or with an older version). ' ...
+         'Force-run P2 (DetectMode auto or all) and P3, then run P4 again.']);
+end
 % FilopodiaSource:
 %   'punctum' (default): a filopodium is a tracked talin punctum (P2/P3) that
 %       qualifies as a tip; its shaft is traced from the tip to the body.
@@ -56,8 +69,17 @@ shaftSrc = adhesionInfo;          % puncta that can be assigned to shafts
 
 trkFile = trkProc.outFilePaths_{1,iChan};
 if isempty(trkFile)||exist(trkFile,'file')~=2, trkFile = fullfile(trkProc.funParams_.OutputDirectory,'filoTracks.mat'); end
-Strk = load(trkFile,'adhesionTracks','tracksFinal');
-adhesionTracks = Strk.adhesionTracks; tracksFinalAll = Strk.tracksFinal;
+trkVars = {}; if exist(trkFile,'file')==2, trkVars = who('-file', trkFile); end
+if all(ismember({'adhesionTracks','tracksFinal'}, trkVars))
+    Strk = load(trkFile,'adhesionTracks','tracksFinal');
+    adhesionTracks = Strk.adhesionTracks; tracksFinalAll = Strk.tracksFinal;
+elseif strcmp(srcMode0,'morph')
+    % morph filopodia are linked here, P3 tracks are not needed
+    adhesionTracks = struct('trackId',{},'frames',{},'featIdx',{},'pos',{},'dist',{}); tracksFinalAll = [];
+    fprintf('No usable P3 tracks for this movie; not needed for the morph source.\n');
+else
+    error('FilopodiaClassification:noTracks', 'P3 output (adhesionTracks) not found. Force-run P2 and P3, then run P4 again.');
+end
 
 %% I/O
 inFilePaths = cell(1,numel(movieData.channels_)); inFilePaths{1,iChan} = trkFile;

@@ -12,6 +12,18 @@ function trackMovieFilopodia(movieData)
 % Sangyoon J. Han / 2026
 
 %% process & params
+if isa(movieData,'Process')
+    % This function is the worker of the OLD (pre u-track) P3. It is reached
+    % with a process object only when the movie still carries a P3 process
+    % saved in that old format. Such a process cannot be run; it has to be
+    % rebuilt once.
+    mdPath = ''; try, mdPath = movieData.getOwner().getFullPath(); catch, end %#ok<CTCH>
+    error('FilopodiaTracking:legacyProcess', ...
+        ['This movie has a P3 (tracking) process saved in the old format:\n  %s\n' ...
+         'Close the package GUI, then run ONCE for its movie list (or for the movie):\n' ...
+         '  migrateFilopodiaTrackingParams(''/path/to/movieList.mat'')\n' ...
+         'and run P3 again (Force Run). Results of P1 and P2 are kept.'], mdPath);
+end
 iProc = movieData.getProcessIndex('FilopodiaTrackingProcess', 1, 0);
 assert(~isempty(iProc), 'No FilopodiaTrackingProcess found.');
 proc = movieData.processes_{iProc};
