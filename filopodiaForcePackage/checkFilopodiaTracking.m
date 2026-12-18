@@ -78,12 +78,25 @@ if ischar(MDorPath) || isstring(MDorPath)
     else, MDorPath = MovieData.load(char(MDorPath)); end
 end
 if isa(MDorPath, 'MovieList')
-    ML = MDorPath; nM = numel(ML.movies_);
+    ML = MDorPath;
+    % a list that was only load()-ed has no movies in memory yet
+    movies = ML.movies_;
+    if isempty(movies)
+        try, ML.sanityCheck; movies = ML.movies_; catch, end %#ok<CTCH>
+    end
+    if isempty(movies)
+        movies = cell(1, numel(ML.movieDataFile_));
+        for iM = 1:numel(movies)
+            try, movies{iM} = MovieData.load(ML.movieDataFile_{iM}); catch ME, fprintf('could not load %s: %s\n', ML.movieDataFile_{iM}, ME.message); end
+        end
+    end
+    nM = numel(movies);
+    if nM == 0, error('checkFilopodiaTracking:emptyList', 'This MovieList contains no movies.'); end
     T = cell(nM,1); Sall = cell(nM,1);
     for iM = 1:nM
         fprintf('\n##### movie %d of %d #####\n', iM, nM);
         try
-            [T{iM}, Sall{iM}] = checkFilopodiaTracking(ML.movies_{iM}, varargin{:}, 'Show', false);
+            [T{iM}, Sall{iM}] = checkFilopodiaTracking(movies{iM}, varargin{:}, 'Show', false);
         catch ME
             fprintf('movie %d skipped: %s\n', iM, ME.message);
         end
