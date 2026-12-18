@@ -47,7 +47,7 @@ function [trk, X, shaftSrc, winInfo] = buildFilopodiaPathTracks(movieData, segOu
 % Parameters (funParams of P4; detector overrides in funParams.Morph)
 %   PathWindow_s 10, PathLinkGapWindows 3, PathExtendWindows 2, PathLinkDist 4, PathMinOverlap 0.6,
 %   PathLinkAngle 25, PathLinkBase 15, AttachDist 3, AttachFrac 0.5,
-%   GlueGapWindows 3, KymoExtendIn 15, KymoK 3, KymoGapPx 8
+%   GlueGapWindows 3, PathBaseTol 8, KymoExtendIn 15, KymoK 3, KymoGapPx 8
 % Sangyoon J. Han / 2026
 
 mp       = gfd(p,'Morph',struct());
@@ -64,6 +64,7 @@ glueGap  = gfd(p,'GlueGapWindows',3);
 extIn    = gfd(p,'KymoExtendIn',15);
 kK       = gfd(p,'KymoK',3);
 gapPx    = gfd(p,'KymoGapPx',8);
+baseTol  = gfd(p,'PathBaseTol',8);
 
 trk = struct('trackId',{}, 'frames',{}, 'featIdx',{}, 'pos',{}, 'dist',{});
 X   = struct('paths',{}, 'grade',{}, 'adhTrackIds',{}, 'tipAdhPos',{}, 'tipAdhId',{}, 'kymo',{});
@@ -213,7 +214,7 @@ if nP3 > 0
 end
 
 % ---- 4 and 5. read every frame along the path; tip adhesion; outputs
-nA = 0; nB = 0; nNoPath = 0; nNoSignal = 0;
+nA = 0; nB = 0; nNoPath = 0; nNoSignal = 0; nOffBase = 0;
 for r = roots
     wins = cWin{r}; dets = cDet{r};
     [wins, o] = sort(wins); dets = dets(o);
@@ -222,8 +223,22 @@ for r = roots
     % last path: detection can miss a window in which the filopodium is still
     % there. Frames without signal simply get no tip and drop out.
     frames = starts(max(1, wins(1) - extW)):ends(min(nW, wins(end) + extW)); nFr = numel(frames);
+    % ONE BASE PER FILOPODIUM. Each window's path was detected on its own, and
+    % its join to the cell can land at another site of the edge (or a glued
+    % chain can bring a path rooted elsewhere). A real base does not hop: the
+    % base supported by the most windows (within PathBaseTol px; ties: the
+    % longest path) is the filopodium's base, and a window whose path is
+    % rooted elsewhere is read along the path of the nearest consistent
+    % window instead of its own.
+    Bs = zeros(numel(wins),2); Ls = zeros(numel(wins),1);
+    for q = 1:numel(wins), Pq = segP{wins(q)}{dets(q)}; Bs(q,:) = Pq(1,:); Ls(q) = size(Pq,1); end
+    Db = hypot(Bs(:,1) - Bs(:,1)', Bs(:,2) - Bs(:,2)');
+    cntB = sum(Db <= baseTol, 2); cand = find(cntB == max(cntB));
+    [~, ii] = max(Ls(cand)); seedW = cand(ii);
+    good = find(Db(seedW,:) <= baseTol);
+    nOffBase = nOffBase + (numel(wins) - numel(good));
     segOf = zeros(1,nFr);
-    for c = 1:nFr, [~, segOf(c)] = min(abs(wins - winOf(frames(c)))); end
+    for c = 1:nFr, [~, kq] = min(abs(wins(good) - winOf(frames(c)))); segOf(c) = good(kq); end
     Qs = cell(1,numel(wins)); iRT = zeros(1,numel(wins));
     Ecell = cell(1,nFr); inBcell = cell(1,nFr);
     bgAll = [];
@@ -330,6 +345,7 @@ end
 fprintf('  %d filopodia read frame by frame: %d grade A (with P3 punctum track), %d grade B (ridge only); %d of %d P3 tracks attached\n', ...
     numel(trk), nA, nB, numel([att{:}]), nP3);
 fprintf('  not read: %d paths without signal in any frame, %d paths too short to sample\n', nNoSignal, nNoPath);
+fprintf('  one base per filopodium: %d window paths rooted elsewhere were replaced by a neighbouring window''s path\n', nOffBase);
 if ~isempty(trk)
     nfr = arrayfun(@(q) numel(q.frames), trk);
     fprintf('  frames with a tip per filopodium: median %d (%.0f s); %d of %d last at least 20 s\n', round(median(nfr)), median(nfr)*dt, nnz(nfr*dt >= 20), numel(trk));
