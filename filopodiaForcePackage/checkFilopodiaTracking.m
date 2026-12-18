@@ -4,6 +4,10 @@ function [T, S] = checkFilopodiaTracking(MDorPath, varargin)
 %movie; nothing is changed on disk except the report folder it writes.
 %
 %   [T, S] = checkFilopodiaTracking(MD)
+%   [T, S] = checkFilopodiaTracking(ML)     % or '/path/to/movieList.mat':
+%       every movie is checked (figures saved, not shown); T is then a cell
+%       of per-movie tables and S one table with a row per movie, also saved
+%       as trackingCheck_allMovies.csv in the list's output folder.
 %   [T, S] = checkFilopodiaTracking('/path/to/movieData.mat', 'MakeMovie', false)
 %
 % WHAT IS MEASURED (per filopodium, then summarized over the movie)
@@ -63,7 +67,55 @@ ip.addParameter('OutputDir', '');
 ip.addParameter('Show', true);
 ip.parse(varargin{:}); o = ip.Results;
 
-if ischar(MDorPath) || isstring(MDorPath), MD = MovieData.load(char(MDorPath)); else, MD = MDorPath; end
+% ---- a MovieList (object or movieList.mat path): run every movie, then
+% print and save one line per movie so the movies can be compared
+if ischar(MDorPath) || isstring(MDorPath)
+    S0 = load(char(MDorPath)); f0 = fieldnames(S0);
+    if isa(S0.(f0{1}), 'MovieList'), MDorPath = MovieList.load(char(MDorPath), 'askUser', false);
+    else, MDorPath = MovieData.load(char(MDorPath)); end
+end
+if isa(MDorPath, 'MovieList')
+    ML = MDorPath; nM = numel(ML.movies_);
+    T = cell(nM,1); Sall = cell(nM,1);
+    for iM = 1:nM
+        fprintf('\n##### movie %d of %d #####\n', iM, nM);
+        try
+            [T{iM}, Sall{iM}] = checkFilopodiaTracking(ML.movies_{iM}, varargin{:}, 'Show', false);
+        catch ME
+            fprintf('movie %d skipped: %s\n', iM, ME.message);
+        end
+    end
+    flds = {'source','nFilopodia','lifetime_s_median','coverage_median','fracFramesDetected','tipLateralStep_nm_median', ...
+        'tipLateralStep_nm_p95','tipAxialStep_nm_median','speedJumpFrac','sawtoothFrac_median','baseStep_nm_median', ...
+        'baseDrift_nm_median','fracWithShaftAdh','shaftAdhLife_s_median','shaftAdhSpeed_nmps_median'};
+    rows = cell(nM, numel(flds) + 1);
+    for iM = 1:nM
+        rows{iM,1} = iM;
+        for c = 1:numel(flds)
+            v = NaN; if c == 1, v = 'not run'; end
+            if ~isempty(Sall{iM}) && isfield(Sall{iM}, flds{c}), v = Sall{iM}.(flds{c}); end
+            rows{iM,c+1} = v;
+        end
+    end
+    S = cell2table(rows, 'VariableNames', [{'movie'}, flds]);
+    fprintf('\n=== all movies (tip sideways step = tracking error; lower is better) ===\n');
+    fprintf('%5s %-8s %5s %8s %6s %8s %10s %10s %8s %8s %9s\n', 'movie', 'source', 'n', 'life(s)', 'cover', 'ownTrace', 'tipSide nm', 'p95 nm', 'jump %', 'saw %', 'base nm');
+    for iM = 1:nM
+        if isempty(Sall{iM}) || ~isfield(Sall{iM}, 'coverage_median'), fprintf('%5d %-8s\n', iM, 'not run'); continue; end
+        q = Sall{iM};
+        fprintf('%5d %-8s %5d %8.1f %6.2f %8.2f %10.0f %10.0f %8.1f %8.0f %9.0f\n', iM, q.source(1:min(8,end)), q.nFilopodia, q.lifetime_s_median, ...
+            q.coverage_median, q.fracFramesDetected, q.tipLateralStep_nm_median, q.tipLateralStep_nm_p95, 100*q.speedJumpFrac, 100*q.sawtoothFrac_median, q.baseStep_nm_median);
+    end
+    outML = ML.outputDirectory_; if isempty(outML) || ~exist(outML,'dir'), outML = pwd; end
+    try
+        writetable(S, fullfile(outML, 'trackingCheck_allMovies.csv'));
+        fprintf('Summary table: %s\n', fullfile(outML, 'trackingCheck_allMovies.csv'));
+    catch ME
+        fprintf('Could not write the summary table: %s\n', ME.message);
+    end
+    return;
+end
+MD = MDorPath;
 iP4 = MD.getProcessIndex('FilopodiaClassificationProcess', 1, 0);
 assert(~isempty(iP4), 'Run P4 (Filopodia Classification) first.');
 p4 = MD.processes_{iP4};
