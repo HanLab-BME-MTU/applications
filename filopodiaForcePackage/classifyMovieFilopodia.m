@@ -214,8 +214,9 @@ if isPath
         g = tipIdx(f);
         for j = 1:numel(tipTracks(f).frames)
             Pj = pathX(g).paths{j};
+            mdj = 'kymo'; if pathX(g).filled(j), mdj = 'kymofill'; end      % kymofill = end interpolated in time
             tr1{f}(j) = struct('ok',true,'path',Pj,'L',sum(hypot(diff(Pj(:,1)), diff(Pj(:,2)))), ...
-                'ang',atan2(Pj(end,2)-Pj(1,2), Pj(end,1)-Pj(1,1)),'mode','kymo','support',NaN);
+                'ang',atan2(Pj(end,2)-Pj(1,2), Pj(end,1)-Pj(1,1)),'mode',mdj,'support',NaN);
         end
     end
     obs = cell(1,nF);

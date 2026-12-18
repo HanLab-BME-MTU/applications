@@ -47,7 +47,7 @@ function [trk, X, shaftSrc, winInfo] = buildFilopodiaPathTracks(movieData, segOu
 % Parameters (funParams of P4; detector overrides in funParams.Morph)
 %   PathWindow_s 10, PathLinkGapWindows 3, PathExtendWindows 2, PathLinkDist 4, PathMinOverlap 0.6,
 %   PathLinkAngle 25, PathLinkBase 15, AttachDist 3, AttachFrac 0.5,
-%   GlueGapWindows 3, PathBaseTol 8, KymoExtendIn 15, KymoK 3, KymoGapPx 8
+%   GlueGapWindows 3, PathBaseTol 8, PathGapFill_s 10, KymoExtendIn 15, KymoK 3, KymoGapPx 8
 % Sangyoon J. Han / 2026
 
 mp       = gfd(p,'Morph',struct());
@@ -65,9 +65,10 @@ extIn    = gfd(p,'KymoExtendIn',15);
 kK       = gfd(p,'KymoK',3);
 gapPx    = gfd(p,'KymoGapPx',8);
 baseTol  = gfd(p,'PathBaseTol',8);
+gapFill_s = gfd(p,'PathGapFill_s',10);
 
 trk = struct('trackId',{}, 'frames',{}, 'featIdx',{}, 'pos',{}, 'dist',{});
-X   = struct('paths',{}, 'grade',{}, 'adhTrackIds',{}, 'tipAdhPos',{}, 'tipAdhId',{}, 'kymo',{});
+X   = struct('paths',{}, 'grade',{}, 'adhTrackIds',{}, 'tipAdhPos',{}, 'tipAdhId',{}, 'kymo',{}, 'filled',{});
 shaftSrc = cell(1,nF);
 for t = 1:nF, shaftSrc{t} = struct('pos',{}, 'dist',{}); end
 
@@ -76,6 +77,7 @@ wF = max(1, round(winS/dt));
 starts = 1:wF:nF; ends = min(nF, starts + wF - 1); nW = numel(starts);
 ctr = floor((starts + ends)/2); hw = ceil((ends - starts)/2);
 winOf = @(t) min(nW, max(1, ceil(t/wF)));
+gapFillF = max(1, round(gapFill_s/dt));
 
 % ---- 1. one detection per window
 fprintf('Path source: %d windows of %d frame(s) (%.1f s); detecting...\n', nW, wF, wF*dt);
@@ -295,6 +297,17 @@ for r = roots
         if ti - b >= 2, Lk(c) = ti - b; end
     end
     Lk = movmedian(Lk, 5, 'omitnan');
+    % GAP FILLING: frames without a readable end, between two frames that have
+    % one and no more than PathGapFill_s apart, get a length interpolated in
+    % time (the filopodium did not vanish and come back within a few seconds).
+    % These frames are flagged (mode 'kymofill' in P4).
+    filled = false(1,nFr); idf = find(isfinite(Lk));
+    for q = 1:numel(idf)-1
+        a = idf(q); b = idf(q+1);
+        if b - a > 1 && (b - a - 1) <= gapFillF
+            Lk(a+1:b-1) = interp1([a b], Lk([a b]), a+1:b-1); filled(a+1:b-1) = true;
+        end
+    end
 
     % tip adhesion per frame: most distal attached P3 punctum
     ids = att{r}; tipAdhPos = nan(nFr,2); tipAdhId = nan(1,nFr); adhArc = nan(1,nFr);
@@ -341,9 +354,55 @@ for r = roots
     if isempty(ids), X(i).grade = 'B'; nB = nB + 1; else, X(i).grade = 'A'; nA = nA + 1; end
     X(i).adhTrackIds = arrayfun(@(q) p3(q).trackId, ids);
     X(i).tipAdhPos = tipAdhPos(cols,:); X(i).tipAdhId = tipAdhId(cols); X(i).kymo = K;
+    X(i).filled = filled(cols);
+end
+
+% ---- duplicates: two paths that follow the same filopodium over the same
+% time (chains that were not linked, both read through each other's windows).
+% B duplicates A if, in at least half of their common frames, B's tip lies
+% within 5 px of A's path. They become ONE filopodium: A keeps its frames and
+% takes B's frames where it has none (only if B is rooted at A's base, so the
+% base cannot hop); A's punctum tracks and B's are pooled.
+nDup = 0;
+if numel(trk) > 1
+    nfr = arrayfun(@(q) numel(q.frames), trk); [~, ordT] = sort(nfr, 'descend');
+    alive = true(1, numel(trk));
+    for ia = 1:numel(ordT)
+        A = ordT(ia); if ~alive(A), continue; end
+        for ib = ia+1:numel(ordT)
+            B = ordT(ib); if ~alive(B), continue; end
+            [com, ja, jb] = intersect(trk(A).frames, trk(B).frames);
+            if numel(com) < 2, continue; end
+            if hypot(trk(A).pos(ja(1),1)-trk(B).pos(jb(1),1), trk(A).pos(ja(1),2)-trk(B).pos(jb(1),2)) > 60, continue; end   % far apart: skip the path test
+            nOn = 0;
+            for q = 1:numel(com)
+                if min(pointToPolyline(trk(B).pos(jb(q),:), X(A).paths{ja(q)})) <= 5, nOn = nOn + 1; end
+            end
+            if nOn/numel(com) < 0.5, continue; end
+            baseA = X(A).paths{ja(1)}(end,:); baseB = X(B).paths{jb(1)}(end,:);
+            [newF, jn] = setdiff(trk(B).frames, trk(A).frames);
+            if ~isempty(newF) && hypot(baseA(1)-baseB(1), baseA(2)-baseB(2)) <= 2*baseTol
+                fAll = [trk(A).frames(:)', newF(:)']; [fAll, so] = sort(fAll);
+                pp = [trk(A).pos; trk(B).pos(jn,:)];          trk(A).pos = pp(so,:);
+                dd = [trk(A).dist(:)', trk(B).dist(jn)];       trk(A).dist = dd(so);
+                pa = [X(A).paths, X(B).paths(jn)];             X(A).paths = pa(so);
+                ta = [X(A).tipAdhPos; X(B).tipAdhPos(jn,:)];   X(A).tipAdhPos = ta(so,:);
+                ti = [X(A).tipAdhId(:)', X(B).tipAdhId(jn)];   X(A).tipAdhId = ti(so);
+                fl = [X(A).filled(:)', X(B).filled(jn)];       X(A).filled = fl(so);
+                trk(A).frames = fAll; trk(A).featIdx = zeros(1, numel(fAll));
+            end
+            X(A).adhTrackIds = unique([X(A).adhTrackIds(:)', X(B).adhTrackIds(:)']);
+            if strcmp(X(B).grade, 'A'), X(A).grade = 'A'; end
+            alive(B) = false; nDup = nDup + 1;
+        end
+    end
+    trk = trk(alive); X = X(alive);
+    for i = 1:numel(trk), trk(i).trackId = i; end
+    nA = nnz(strcmp({X.grade}, 'A')); nB = numel(X) - nA;
 end
 fprintf('  %d filopodia read frame by frame: %d grade A (with P3 punctum track), %d grade B (ridge only); %d of %d P3 tracks attached\n', ...
     numel(trk), nA, nB, numel([att{:}]), nP3);
+fprintf('  duplicates joined: %d (same filopodium followed twice)\n', nDup);
 fprintf('  not read: %d paths without signal in any frame, %d paths too short to sample\n', nNoSignal, nNoPath);
 fprintf('  one base per filopodium: %d window paths rooted elsewhere were replaced by a neighbouring window''s path\n', nOffBase);
 if ~isempty(trk)
