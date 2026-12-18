@@ -47,7 +47,7 @@ function [trk, X, shaftSrc, winInfo] = buildFilopodiaPathTracks(movieData, segOu
 % Parameters (funParams of P4; detector overrides in funParams.Morph)
 %   PathWindow_s 10, PathLinkGapWindows 3, PathExtendWindows 2, PathLinkDist 4, PathMinOverlap 0.6,
 %   PathLinkAngle 25, PathLinkBase 15, AttachDist 3, AttachFrac 0.5,
-%   GlueGapWindows 3, PathBaseTol 8, PathGapFill_s 10, KymoExtendIn 15, KymoK 3, KymoGapPx 8
+%   GlueGapWindows 3, PathBaseTol 8, PathGapFill_s 10, KymoExtendIn 15, KymoK 3, KymoGapPx 8, KymoRelFrac 0.25
 % Sangyoon J. Han / 2026
 
 mp       = gfd(p,'Morph',struct());
@@ -64,6 +64,7 @@ glueGap  = gfd(p,'GlueGapWindows',3);
 extIn    = gfd(p,'KymoExtendIn',15);
 kK       = gfd(p,'KymoK',3);
 gapPx    = gfd(p,'KymoGapPx',8);
+relF     = gfd(p,'KymoRelFrac',0.25);
 baseTol  = gfd(p,'PathBaseTol',8);
 gapFill_s = gfd(p,'PathGapFill_s',10);
 
@@ -312,9 +313,18 @@ for r = roots
     %     reading goes on outward, stopping at a gap longer than KymoGapPx
     for c = 1:nFr
         b = baseI(c); if ~isfinite(b), continue; end
-        e = Ecell{c}; above = double(e >= thrC(c)); nE = numel(e);
+        e = Ecell{c}; nE = numel(e);
         iT = min(nE, iRT(segOf(c)));
         if iT - b < 2, continue; end
+        % The level a point must reach is the noise threshold OR a fraction
+        % (KymoRelFrac) of the band's own brightness in this frame (90th
+        % percentile of the response on the path), whichever is higher: the
+        % end is the edge of the visible band, as one reads a kymograph by
+        % eye, not the last trace of faint haze beyond it.
+        seg = e(b+1:iT); seg = sort(seg(isfinite(seg)));
+        lvl = thrC(c);
+        if ~isempty(seg), lvl = max(lvl, relF*seg(max(1, round(0.9*numel(seg))))); end
+        above = double(e >= lvl);
         dens = movmean(above, [9 0]);                 % fraction above threshold over the 10 px up to each point
         qIn = find(dens(b+1:iT) >= 0.5 & above(b+1:iT) > 0, 1, 'last');
         if isempty(qIn), continue; end                % no signal on the path in this frame
@@ -327,7 +337,10 @@ for r = roots
         end
         if ti - b >= 2, Lk(c) = ti - b; end
     end
-    Lk = movmedian(Lk, 5, 'omitnan');
+    % running median over ~20 s: an excursion of the end that lasts less than
+    % ~10 s and comes back (something crossing the path, a noisy frame) is
+    % removed; growth, retraction and collapse that persist are kept
+    Lk = movmedian(Lk, max(5, 2*round(10/dt) + 1), 'omitnan');
     % GAP FILLING: frames without a readable end, between two frames that have
     % one and no more than PathGapFill_s apart, get a length interpolated in
     % time (the filopodium did not vanish and come back within a few seconds).
