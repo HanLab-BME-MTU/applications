@@ -11,7 +11,7 @@ function [trk, X, shaftSrc, winInfo] = buildFilopodiaPathTracks(movieData, segOu
 %      (orientation tensor, loadFilopodiaRidge) and detectFilopodiaMorph runs
 %      once: cleaner signal and several times fewer detections than per frame.
 %   2. LINK WINDOWS BY PATH OVERLAP. A path continues a filopodium of the
-%      previous window (up to PathLinkGapWindows missed) if at least
+%      previous windows (up to PathLinkGapWindows missed) if at least
 %      PathMinOverlap of the shorter path lies within PathLinkDist px of the
 %      other, their directions differ by less than PathLinkAngle deg and
 %      their bases are within PathLinkBase px. End points are not used, so
@@ -45,14 +45,15 @@ function [trk, X, shaftSrc, winInfo] = buildFilopodiaPathTracks(movieData, segOu
 %   winInfo     window boundaries and the per-window detections
 %
 % Parameters (funParams of P4; detector overrides in funParams.Morph)
-%   PathWindow_s 10, PathLinkGapWindows 1, PathLinkDist 4, PathMinOverlap 0.6,
+%   PathWindow_s 10, PathLinkGapWindows 3, PathExtendWindows 2, PathLinkDist 4, PathMinOverlap 0.6,
 %   PathLinkAngle 25, PathLinkBase 15, AttachDist 3, AttachFrac 0.5,
 %   GlueGapWindows 3, KymoExtendIn 15, KymoK 3, KymoGapPx 8
 % Sangyoon J. Han / 2026
 
 mp       = gfd(p,'Morph',struct());
 winS     = gfd(p,'PathWindow_s',10);
-gapW     = gfd(p,'PathLinkGapWindows',1);
+gapW     = gfd(p,'PathLinkGapWindows',3);
+extW     = gfd(p,'PathExtendWindows',2);
 linkDist = gfd(p,'PathLinkDist',4);
 minOv    = gfd(p,'PathMinOverlap',0.6);
 linkAng  = deg2rad(gfd(p,'PathLinkAngle',25));
@@ -212,11 +213,15 @@ if nP3 > 0
 end
 
 % ---- 4 and 5. read every frame along the path; tip adhesion; outputs
-nA = 0; nB = 0;
+nA = 0; nB = 0; nNoPath = 0; nNoSignal = 0;
 for r = roots
     wins = cWin{r}; dets = cDet{r};
     [wins, o] = sort(wins); dets = dets(o);
-    frames = starts(wins(1)):ends(wins(end)); nFr = numel(frames);
+    % The filopodium is read not only in the windows where it was detected
+    % but also PathExtendWindows windows before and after, along its first and
+    % last path: detection can miss a window in which the filopodium is still
+    % there. Frames without signal simply get no tip and drop out.
+    frames = starts(max(1, wins(1) - extW)):ends(min(nW, wins(end) + extW)); nFr = numel(frames);
     segOf = zeros(1,nFr);
     for c = 1:nFr, [~, segOf(c)] = min(abs(wins - winOf(frames(c)))); end
     Qs = cell(1,numel(wins)); iRT = zeros(1,numel(wins));
@@ -233,7 +238,7 @@ for r = roots
         for a = 1:numel(cols), Ecell{cols(a)} = Es(:,a); inBcell{cols(a)} = inB(:,a); end
         bg = Es(min(size(Es,1), iRT(s)+5):end, :); bgAll = [bgAll; bg(isfinite(bg))]; %#ok<AGROW>
     end
-    if numel(bgAll) < 20, continue; end
+    if numel(bgAll) < 20, nNoPath = nNoPath + 1; continue; end
     m0 = median(bgAll); s0 = 1.4826*median(abs(bgAll - m0)); if ~(s0 > 0), s0 = std(bgAll); end
     thr = m0 + kK*s0;
 
@@ -249,11 +254,28 @@ for r = roots
     for s = unique(segOf)                           % base: running median within a window's path
         cols = find(segOf == s); baseI(cols) = round(movmedian(baseI(cols), 5, 'omitnan'));
     end
+    % END OF THE FILOPODIUM IN EACH FRAME. The reference path was validated
+    % by the detector as a whole, and its stretch next to the cell is often
+    % dim (the detector joins ridge pieces to the cell across such stretches),
+    % so the reading must not stop at the first dim stretch after the base.
+    %   inside the reference path: the end is the outermost point that has
+    %     local evidence (at least half of the 10 px before it above threshold)
+    %   beyond the reference path: only if the signal reaches its end, the
+    %     reading goes on outward, stopping at a gap longer than KymoGapPx
     for c = 1:nFr
         b = baseI(c); if ~isfinite(b), continue; end
-        e = Ecell{c}; above = e >= thr; ti = b; g = 0;
-        for q = b+1:numel(e)
-            if above(q), ti = q; g = 0; else, g = g + 1; if g > gapPx, break; end, end
+        e = Ecell{c}; above = double(e >= thr); nE = numel(e);
+        iT = min(nE, iRT(segOf(c)));
+        if iT - b < 2, continue; end
+        dens = movmean(above, [9 0]);                 % fraction above threshold over the 10 px up to each point
+        qIn = find(dens(b+1:iT) >= 0.5 & above(b+1:iT) > 0, 1, 'last');
+        if isempty(qIn), continue; end                % no signal on the path in this frame
+        ti = b + qIn;
+        if ti >= iT - gapPx
+            g = 0;
+            for q = ti+1:nE
+                if above(q) > 0, ti = q; g = 0; else, g = g + 1; if g > gapPx, break; end, end
+            end
         end
         if ti - b >= 2, Lk(c) = ti - b; end
     end
@@ -282,7 +304,7 @@ for r = roots
     % the filopodium reaches at least its tip adhesion
     Lf = max(Lk, adhArc, 'omitnan');
     okc = isfinite(Lf) & isfinite(baseI) & Lf >= 2;
-    if nnz(okc) < 1, continue; end
+    if nnz(okc) < 1, nNoSignal = nNoSignal + 1; continue; end
 
     cols = find(okc); n = numel(cols);
     paths = cell(1,n); pos = zeros(n,2); dst = zeros(1,n); tipI = nan(1,nFr);
@@ -307,6 +329,11 @@ for r = roots
 end
 fprintf('  %d filopodia read frame by frame: %d grade A (with P3 punctum track), %d grade B (ridge only); %d of %d P3 tracks attached\n', ...
     numel(trk), nA, nB, numel([att{:}]), nP3);
+fprintf('  not read: %d paths without signal in any frame, %d paths too short to sample\n', nNoSignal, nNoPath);
+if ~isempty(trk)
+    nfr = arrayfun(@(q) numel(q.frames), trk);
+    fprintf('  frames with a tip per filopodium: median %d (%.0f s); %d of %d last at least 20 s\n', round(median(nfr)), median(nfr)*dt, nnz(nfr*dt >= 20), numel(trk));
+end
 end
 
 % ===================================================================
