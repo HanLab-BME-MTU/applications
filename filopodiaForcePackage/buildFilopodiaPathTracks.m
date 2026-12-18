@@ -1,0 +1,401 @@
+function [trk, X, shaftSrc, winInfo] = buildFilopodiaPathTracks(movieData, segOutDir, p, nF, bodyByFrame, resByFrame, thetaByFrame, distByFrame, p3)
+%BUILDFILOPODIAPATHTRACKS  Path-centric filopodia for P4 (FilopodiaSource 'path').
+%
+% A filopodium is a PATH WITH A LIFETIME, not something re-detected in every
+% frame. Identity over time comes from the path and from the talin puncta
+% that P3 already tracked reliably; the steerable ridge is only read along
+% the path.
+%
+%   1. DETECT SPARSELY. The movie is cut into windows of PathWindow_s (10 s).
+%      In each window the ridge maps are averaged coherently over its frames
+%      (orientation tensor, loadFilopodiaRidge) and detectFilopodiaMorph runs
+%      once: cleaner signal and several times fewer detections than per frame.
+%   2. LINK WINDOWS BY PATH OVERLAP. A path continues a filopodium of the
+%      previous window (up to PathLinkGapWindows missed) if at least
+%      PathMinOverlap of the shorter path lies within PathLinkDist px of the
+%      other, their directions differ by less than PathLinkAngle deg and
+%      their bases are within PathLinkBase px. End points are not used, so
+%      neighbours of one fan (different directions) are not confused.
+%   3. ATTACH THE P3 PUNCTUM TRACKS. A P3 track belongs to the filopodium on
+%      whose path it lies (within AttachDist px) in at least AttachFrac of the
+%      frames it shares with it (and at least 2). The tracks also GLUE: two
+%      chains of windows that carry the same P3 track, one after the other,
+%      are the same filopodium even if step 2 did not link them.
+%   4. READ EVERY FRAME ALONG THE PATH (kymograph). Along the window's path,
+%      extended at both ends: base(t) = where it crosses the cell edge in that
+%      frame; end(t) = last point above threshold going out (gaps up to
+%      KymoGapPx; threshold = median + KymoK robust SDs of the response
+%      beyond the path end on the same lines); 5-frame running median of the
+%      length over time.
+%   5. TWO TIPS. tip adhesion = the most distal attached P3 punctum of that
+%      frame (position and identity straight from P3); morphological tip =
+%      the end read in step 4, never short of the tip adhesion.
+%
+% GRADE  'A' = ridge path with at least one attached P3 track (identity from
+%        track and path); 'B' = ridge path only.
+%
+% OUTPUT
+%   trk(i)      tracks in the adhesionTracks format (frames, pos = morphological
+%               tip, dist, trackId, featIdx)
+%   X(i)        .paths{j} (tip -> base, per frame of trk(i)), .grade,
+%               .adhTrackIds, .tipAdhPos (n x 2, NaN = none), .tipAdhId,
+%               .kymo (for checkFilopodiaTracking)
+%   shaftSrc{t} positions (struct: pos, dist) of the attached P3 puncta of
+%               frame t, for the shaft-adhesion assignment of P4
+%   winInfo     window boundaries and the per-window detections
+%
+% Parameters (funParams of P4; detector overrides in funParams.Morph)
+%   PathWindow_s 10, PathLinkGapWindows 1, PathLinkDist 4, PathMinOverlap 0.6,
+%   PathLinkAngle 25, PathLinkBase 15, AttachDist 3, AttachFrac 0.5,
+%   GlueGapWindows 3, KymoExtendIn 15, KymoK 3, KymoGapPx 8
+% Sangyoon J. Han / 2026
+
+mp       = gfd(p,'Morph',struct());
+winS     = gfd(p,'PathWindow_s',10);
+gapW     = gfd(p,'PathLinkGapWindows',1);
+linkDist = gfd(p,'PathLinkDist',4);
+minOv    = gfd(p,'PathMinOverlap',0.6);
+linkAng  = deg2rad(gfd(p,'PathLinkAngle',25));
+linkBase = gfd(p,'PathLinkBase',15);
+attDist  = gfd(p,'AttachDist',3);
+attFrac  = gfd(p,'AttachFrac',0.5);
+glueGap  = gfd(p,'GlueGapWindows',3);
+extIn    = gfd(p,'KymoExtendIn',15);
+kK       = gfd(p,'KymoK',3);
+gapPx    = gfd(p,'KymoGapPx',8);
+
+trk = struct('trackId',{}, 'frames',{}, 'featIdx',{}, 'pos',{}, 'dist',{});
+X   = struct('paths',{}, 'grade',{}, 'adhTrackIds',{}, 'tipAdhPos',{}, 'tipAdhId',{}, 'kymo',{});
+shaftSrc = cell(1,nF);
+for t = 1:nF, shaftSrc{t} = struct('pos',{}, 'dist',{}); end
+
+dt = movieData.timeInterval_; if isempty(dt) || dt <= 0, dt = 1; end
+wF = max(1, round(winS/dt));
+starts = 1:wF:nF; ends = min(nF, starts + wF - 1); nW = numel(starts);
+ctr = floor((starts + ends)/2); hw = ceil((ends - starts)/2);
+winOf = @(t) min(nW, max(1, ceil(t/wF)));
+
+% ---- 1. one detection per window
+fprintf('Path source: %d windows of %d frame(s) (%.1f s); detecting...\n', nW, wF, wF*dt);
+winDet = cell(1,nW);
+pathProgress('start', nW);
+dq = parallel.pool.DataQueue; afterEach(dq, @(~) pathProgress('tick', nW));
+parfor k = 1:nW
+    fm = [];
+    [bm, rs, th] = loadFilopodiaRidge(segOutDir, ctr(k), hw(k));
+    if ~isempty(bm) && ~isempty(rs) && ~isempty(th)
+        fm = detectFilopodiaMorph(double(rs), bm, mp, rs, th);   % first argument is a placeholder in steerable mode
+    end
+    winDet{k} = fm;
+    send(dq, 1);
+end
+pathProgress('done', nW);
+winInfo = struct('starts',starts,'ends',ends,'det',{winDet});
+nPer = cellfun(@numel, winDet);
+fprintf('  %d filopodia per window (median; range %d to %d)\n', round(median(nPer)), min(nPer), max(nPer));
+
+% every detection: path resampled at 1 px, base -> tip
+segP = cell(1,nW);
+for k = 1:nW
+    fm = winDet{k}; segP{k} = cell(1,numel(fm));
+    for b = 1:numel(fm), segP{k}{b} = resample1px(double(fm(b).path)); end
+end
+
+% ---- 2. link windows by path overlap
+cWin = {}; cDet = {}; lastWin = zeros(0,1); nC = 0;
+for k = 1:nW
+    nb = numel(segP{k}); if nb == 0, continue; end
+    act = find(lastWin < k & k - lastWin <= gapW + 1);
+    assigned = zeros(nb,1);
+    if ~isempty(act)
+        C = inf(numel(act), nb);
+        for a = 1:numel(act)
+            c = act(a); Pa = segP{cWin{c}(end)}{cDet{c}(end)};
+            if size(Pa,1) < 2, continue; end
+            aa = atan2(Pa(end,2)-Pa(1,2), Pa(end,1)-Pa(1,1));
+            for b = 1:nb
+                Pb = segP{k}{b}; if size(Pb,1) < 2, continue; end
+                dB = hypot(Pa(1,1)-Pb(1,1), Pa(1,2)-Pb(1,2));
+                if dB > linkBase, continue; end
+                ab = atan2(Pb(end,2)-Pb(1,2), Pb(end,1)-Pb(1,1));
+                if abs(atan2(sin(aa-ab), cos(aa-ab))) > linkAng, continue; end
+                fr = overlapFrac(Pa, Pb, linkDist);
+                if fr >= minOv, C(a,b) = (1 - fr) + 0.01*dB; end
+            end
+        end
+        [cv, ord] = sort(C(:)); usedA = false(numel(act),1);
+        for q = 1:numel(ord)
+            if ~isfinite(cv(q)), break; end
+            [ia, ib] = ind2sub(size(C), ord(q));
+            if usedA(ia) || assigned(ib) ~= 0, continue; end
+            usedA(ia) = true; assigned(ib) = act(ia);
+        end
+    end
+    for b = 1:nb
+        c = assigned(b);
+        if c == 0, nC = nC + 1; c = nC; cWin{c} = []; cDet{c} = []; end %#ok<AGROW>
+        cWin{c}(end+1) = k; cDet{c}(end+1) = b; lastWin(c,1) = k;
+    end
+end
+fprintf('  linked into %d chains by path overlap\n', nC);
+if nC == 0, return; end
+
+% ---- 3. P3 punctum tracks on the chains: counts of on-path frames
+nP3 = numel(p3);
+onCnt = sparse(max(nP3,1), nC); inSpan = sparse(max(nP3,1), nC);
+if nP3 > 0
+    cBox = zeros(nC,4);                      % xmin xmax ymin ymax over all windows of the chain
+    for c = 1:nC
+        A = zeros(0,2);
+        for q = 1:numel(cWin{c}), A = [A; segP{cWin{c}(q)}{cDet{c}(q)}]; end %#ok<AGROW>
+        cBox(c,:) = [min(A(:,1)) max(A(:,1)) min(A(:,2)) max(A(:,2))] + attDist*[-1 1 -1 1];
+    end
+    for i = 1:nP3
+        fi = double(p3(i).frames(:)); pi_ = double(p3(i).pos);
+        if isempty(fi) || size(pi_,1) ~= numel(fi), continue; end
+        bx = [min(pi_(:,1)) max(pi_(:,1)) min(pi_(:,2)) max(pi_(:,2))];
+        cand = find(cBox(:,1) <= bx(2) & cBox(:,2) >= bx(1) & cBox(:,3) <= bx(4) & cBox(:,4) >= bx(3))';
+        wi = arrayfun(winOf, fi);
+        for c = cand
+            sel = wi >= cWin{c}(1) & wi <= cWin{c}(end);
+            if ~any(sel), continue; end
+            cnt = 0;
+            for w = unique(wi(sel))'
+                [~, iw] = min(abs(cWin{c} - w));              % the chain's path for (or nearest to) that window
+                Pw = segP{cWin{c}(iw)}{cDet{c}(iw)};
+                if size(Pw,1) < 2, continue; end
+                m = sel & wi == w;
+                cnt = cnt + nnz(pointToPolyline(pi_(m,:), Pw) <= attDist);
+            end
+            if cnt > 0, onCnt(i,c) = cnt; inSpan(i,c) = nnz(sel); end %#ok<SPRIX>
+        end
+    end
+end
+
+% glue: chains that carry the same P3 track, one after the other, are one filopodium
+root = 1:nC; nGlue = 0;
+if nP3 > 0
+    for i = 1:nP3
+        cs = find(onCnt(i,:) >= 2);
+        if numel(cs) < 2, continue; end
+        rs = unique(arrayfun(@(c) findRoot(root, c), cs));
+        if numel(rs) < 2, continue; end
+        [~, o] = sort(cellfun(@(w) w(1), cWin(rs))); rs = rs(o);
+        for q = 1:numel(rs)-1
+            r1 = findRoot(root, rs(q)); r2 = findRoot(root, rs(q+1));
+            if r1 == r2, continue; end
+            if cWin{r2}(1) <= cWin{r1}(end) || cWin{r2}(1) - cWin{r1}(end) > glueGap + 1, continue; end   % must follow in time
+            P1 = segP{cWin{r1}(end)}{cDet{r1}(end)}; P2 = segP{cWin{r2}(1)}{cDet{r2}(1)};
+            if hypot(P1(1,1)-P2(1,1), P1(1,2)-P2(1,2)) > 2*linkBase, continue; end
+            cWin{r1} = [cWin{r1}, cWin{r2}]; cDet{r1} = [cDet{r1}, cDet{r2}];
+            cWin{r2} = []; cDet{r2} = []; root(r2) = r1; nGlue = nGlue + 1;
+        end
+    end
+end
+roots = find(arrayfun(@(c) root(c) == c, 1:nC) & ~cellfun(@isempty, cWin));
+fprintf('  %d chains glued by shared P3 punctum tracks -> %d filopodium paths\n', nGlue, numel(roots));
+
+% attach each P3 track to one filopodium
+att = cell(1,nC);
+if nP3 > 0
+    rootOf = arrayfun(@(c) findRoot(root, c), 1:nC);
+    for i = 1:nP3
+        [~, cc, cnt] = find(onCnt(i,:)); if isempty(cc), continue; end
+        [~, ~, ins] = find(inSpan(i,:));
+        rr = rootOf(cc); ur = unique(rr); best = 0; bestR = 0; bestIn = 0;
+        for r = ur
+            s1 = sum(cnt(rr == r)); s2 = sum(ins(rr == r));
+            if s1 > best, best = s1; bestR = r; bestIn = s2; end
+        end
+        if best >= 2 && best >= attFrac*max(bestIn,1), att{bestR}(end+1) = i; end
+    end
+end
+
+% ---- 4 and 5. read every frame along the path; tip adhesion; outputs
+nA = 0; nB = 0;
+for r = roots
+    wins = cWin{r}; dets = cDet{r};
+    [wins, o] = sort(wins); dets = dets(o);
+    frames = starts(wins(1)):ends(wins(end)); nFr = numel(frames);
+    segOf = zeros(1,nFr);
+    for c = 1:nFr, [~, segOf(c)] = min(abs(wins - winOf(frames(c)))); end
+    Qs = cell(1,numel(wins)); iRT = zeros(1,numel(wins));
+    Ecell = cell(1,nFr); inBcell = cell(1,nFr);
+    bgAll = [];
+    for s = unique(segOf)
+        Pw = segP{wins(s)}{dets(s)};
+        if size(Pw,1) < 3, continue; end
+        [Q, ang, iRT(s)] = extendPath(Pw, extIn);
+        if isempty(Q), continue; end
+        Qs{s} = Q; cols = find(segOf == s);
+        [E, inB] = kymoSample(Q, ang, frames(cols), resByFrame, thetaByFrame, bodyByFrame);
+        Es = movmean(movmean(E, 5, 1, 'omitnan'), 3, 2, 'omitnan');
+        for a = 1:numel(cols), Ecell{cols(a)} = Es(:,a); inBcell{cols(a)} = inB(:,a); end
+        bg = Es(min(size(Es,1), iRT(s)+5):end, :); bgAll = [bgAll; bg(isfinite(bg))]; %#ok<AGROW>
+    end
+    if numel(bgAll) < 20, continue; end
+    m0 = median(bgAll); s0 = 1.4826*median(abs(bgAll - m0)); if ~(s0 > 0), s0 = std(bgAll); end
+    thr = m0 + kK*s0;
+
+    iRB = extIn + 1;
+    baseI = nan(1,nFr); Lk = nan(1,nFr);
+    for c = 1:nFr
+        e = Ecell{c}; if isempty(e) || all(isnan(e)), continue; end
+        s = segOf(c); nQ = numel(e);
+        iSearch = min(nQ, iRB + round(0.5*(iRT(s) - iRB)));
+        b = find(inBcell{c}(1:iSearch), 1, 'last'); if isempty(b), b = iRB; end
+        baseI(c) = b;
+    end
+    for s = unique(segOf)                           % base: running median within a window's path
+        cols = find(segOf == s); baseI(cols) = round(movmedian(baseI(cols), 5, 'omitnan'));
+    end
+    for c = 1:nFr
+        b = baseI(c); if ~isfinite(b), continue; end
+        e = Ecell{c}; above = e >= thr; ti = b; g = 0;
+        for q = b+1:numel(e)
+            if above(q), ti = q; g = 0; else, g = g + 1; if g > gapPx, break; end, end
+        end
+        if ti - b >= 2, Lk(c) = ti - b; end
+    end
+    Lk = movmedian(Lk, 5, 'omitnan');
+
+    % tip adhesion per frame: most distal attached P3 punctum
+    ids = att{r}; tipAdhPos = nan(nFr,2); tipAdhId = nan(1,nFr); adhArc = nan(1,nFr);
+    for ii = ids
+        fi = double(p3(ii).frames(:)); pp = double(p3(ii).pos);
+        [tf, loc] = ismember(frames, fi);
+        for c = find(tf)
+            if ~isfinite(baseI(c)) || isempty(Qs{segOf(c)}), continue; end
+            Q = Qs{segOf(c)}; pq = pp(loc(c),:);
+            [dmin, iq] = min(hypot(Q(:,1)-pq(1), Q(:,2)-pq(2)));
+            if dmin > 2*attDist, continue; end
+            t = frames(c);
+            D = distByFrame{t}; dd = 0;
+            if ~isempty(D), dd = double(D(min(max(round(pq(2)),1),size(D,1)), min(max(round(pq(1)),1),size(D,2)))); end
+            shaftSrc{t}(end+1) = struct('pos', pq, 'dist', dd);
+            arc = iq - baseI(c);
+            if arc > 0 && (~isfinite(adhArc(c)) || arc > adhArc(c))
+                adhArc(c) = arc; tipAdhPos(c,:) = pq; tipAdhId(c) = p3(ii).trackId;
+            end
+        end
+    end
+    % the filopodium reaches at least its tip adhesion
+    Lf = max(Lk, adhArc, 'omitnan');
+    okc = isfinite(Lf) & isfinite(baseI) & Lf >= 2;
+    if nnz(okc) < 1, continue; end
+
+    cols = find(okc); n = numel(cols);
+    paths = cell(1,n); pos = zeros(n,2); dst = zeros(1,n); tipI = nan(1,nFr);
+    for a = 1:n
+        c = cols(a); Q = Qs{segOf(c)};
+        ti = min(size(Q,1), round(baseI(c) + Lf(c))); tipI(c) = ti;
+        Pc = Q(ti:-1:baseI(c), :); paths{a} = Pc; pos(a,:) = Pc(1,:);
+        D = distByFrame{frames(c)};
+        if ~isempty(D), dst(a) = double(D(min(max(round(Pc(1,2)),1),size(D,1)), min(max(round(Pc(1,1)),1),size(D,2)))); end
+    end
+    % kymograph for display (windows aligned at the start of their path)
+    nRow = max(cellfun(@numel, Ecell)); Ek = nan(nRow, nFr, 'single');
+    for c = 1:nFr, if ~isempty(Ecell{c}), Ek(1:numel(Ecell{c}), c) = single(Ecell{c}); end, end
+    K = struct('E',Ek,'frames',frames,'tipIdx',tipI,'baseIdx',baseI,'ok',okc,'thr',thr,'refBaseIdx',iRB,'refTipIdx',median(iRT(iRT > 0)));
+
+    i = numel(trk) + 1;
+    trk(i).trackId = i; trk(i).frames = frames(cols); trk(i).featIdx = zeros(1,n); trk(i).pos = pos; trk(i).dist = dst;
+    X(i).paths = paths;
+    if isempty(ids), X(i).grade = 'B'; nB = nB + 1; else, X(i).grade = 'A'; nA = nA + 1; end
+    X(i).adhTrackIds = arrayfun(@(q) p3(q).trackId, ids);
+    X(i).tipAdhPos = tipAdhPos(cols,:); X(i).tipAdhId = tipAdhId(cols); X(i).kymo = K;
+end
+fprintf('  %d filopodia read frame by frame: %d grade A (with P3 punctum track), %d grade B (ridge only); %d of %d P3 tracks attached\n', ...
+    numel(trk), nA, nB, numel([att{:}]), nP3);
+end
+
+% ===================================================================
+function v = gfd(s, f, d)
+if isstruct(s) && isfield(s,f) && ~isempty(s.(f)), v = s.(f); else, v = d; end
+end
+
+function r = findRoot(root, c)
+r = c; while root(r) ~= r, r = root(r); end
+end
+
+function P = resample1px(P0)
+% polyline resampled at 1 px arc-length spacing (same orientation)
+P = P0;
+if size(P0,1) < 2, return; end
+cum = [0; cumsum(hypot(diff(P0(:,1)), diff(P0(:,2))))];
+[cu, iu] = unique(cum);
+if numel(cu) < 2 || cu(end) < 1, return; end
+s = (0:1:floor(cu(end)))';
+P = [interp1(cu, P0(iu,1), s), interp1(cu, P0(iu,2), s)];
+end
+
+function fr = overlapFrac(A, B, d)
+% fraction of the shorter path lying within d px of the other
+if size(A,1) <= size(B,1), S = A; L = B; else, S = B; L = A; end
+fr = mean(pointToPolyline(S, L) <= d);
+end
+
+function d = pointToPolyline(Q, P)
+n = size(Q,1); d = inf(n,1);
+for s = 1:size(P,1)-1
+    a = P(s,:); b = P(s+1,:); ab = b - a; L2 = sum(ab.^2);
+    if L2 == 0, tt = zeros(n,1); else, tt = min(max(((Q(:,1)-a(1))*ab(1) + (Q(:,2)-a(2))*ab(2))/L2, 0), 1); end
+    d = min(d, hypot(Q(:,1) - (a(1) + tt*ab(1)), Q(:,2) - (a(2) + tt*ab(2))));
+end
+end
+
+function [Q, ang, iRefTip] = extendPath(P, extIn)
+% P: base -> tip at 1 px. Extended straight by extIn px into the cell and by
+% 20 to 60 px beyond the tip. Row extIn+1 of Q is the reference base.
+Q = []; ang = []; iRefTip = 0;
+nP = size(P,1); k = min(nP, 8);
+u0 = P(1,:) - P(k,:); n0 = norm(u0); u1 = P(end,:) - P(end-k+1,:); n1 = norm(u1);
+if n0 == 0 || n1 == 0, return; end
+u0 = u0/n0; u1 = u1/n1;
+extOut = round(min(60, max(20, 0.5*nP)));
+Q = [P(1,:) + (extIn:-1:1)'.*u0; P; P(end,:) + (1:extOut)'.*u1];
+ang = atan2(gradient(Q(:,2)), gradient(Q(:,1)));
+iRefTip = extIn + nP;
+end
+
+function [E, inB] = kymoSample(Q, ang, frames, resByFrame, thetaByFrame, bodyByFrame)
+% ridge response oriented along the path (max over +/-2 px across it) and
+% whether each path point is inside the cell, for the given frames
+nQ = size(Q,1); nFr = numel(frames);
+E = nan(nQ, nFr); inB = false(nQ, nFr);
+for c = 1:nFr
+    t = frames(c);
+    if t < 1 || t > numel(resByFrame) || isempty(resByFrame{t}) || isempty(thetaByFrame{t}) || isempty(bodyByFrame{t}), continue; end
+    R = max(double(resByFrame{t}), 0); Th = double(thetaByFrame{t}); [H,W] = size(R);
+    e = -inf(nQ,1);
+    for off = -2:2
+        xq = Q(:,1) - off*sin(ang); yq = Q(:,2) + off*cos(ang);
+        val = xq >= 1 & yq >= 1 & xq <= W & yq <= H;
+        idx = sub2ind([H W], min(max(round(yq),1),H), min(max(round(xq),1),W));
+        eo = R(idx).*cos(Th(idx) - ang).^2; eo(~val | ~isfinite(eo)) = -inf;
+        e = max(e, eo);
+    end
+    e(~isfinite(e)) = NaN; E(:,c) = e;
+    val = Q(:,1) >= 1 & Q(:,2) >= 1 & Q(:,1) <= W & Q(:,2) <= H;
+    idx = sub2ind([H W], min(max(round(Q(:,2)),1),H), min(max(round(Q(:,1)),1),W));
+    inB(:,c) = bodyByFrame{t}(idx) & val;
+end
+end
+
+function pathProgress(action, N)
+persistent c t0 h lastPrint
+switch action
+    case 'start'
+        c = 0; t0 = tic; lastPrint = 0;
+        try, h = waitbar(0, sprintf('Filopodia paths: window 0 / %d', N), 'Name', 'Filopodia P4 (path)'); catch, h = []; end
+    case 'tick'
+        if isempty(c), return; end
+        c = c + 1; el = toc(t0); rem_ = el/c*(N - c);
+        msg = sprintf('Filopodia paths: window %d / %d, elapsed %.0f s, about %.0f s left', c, N, el, rem_);
+        try, if ~isempty(h) && isvalid(h), waitbar(c/N, h, msg); end, catch, end
+        if el - lastPrint >= 30 || c == N, fprintf('  %s\n', msg); lastPrint = el; end
+    case 'done'
+        try, if ~isempty(h) && isvalid(h), close(h); end, catch, end
+        c = []; h = [];
+end
+end

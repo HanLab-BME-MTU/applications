@@ -37,7 +37,7 @@ if isempty(detFile)||exist(detFile,'file')~=2, detFile = fullfile(detProc.funPar
 srcMode0 = lower(getfielddef(p,'FilopodiaSource','punctum'));
 if exist(detFile,'file')==2 && ismember('adhesionInfo', who('-file', detFile))
     Sdet = load(detFile,'adhesionInfo'); adhesionInfo = Sdet.adhesionInfo;
-elseif strcmp(srcMode0,'morph')
+elseif any(strcmp(srcMode0,{'morph','path'}))
     % morph filopodia do not need P2; its puncta are only used as shaft adhesions
     adhesionInfo = {};
     warning('FilopodiaClassification:noAdhesionInfo', ...
@@ -64,6 +64,13 @@ end
 srcMode  = lower(getfielddef(p,'FilopodiaSource','punctum'));
 isMorph  = any(strcmp(srcMode,{'morph','hybrid'}));
 isHybrid = strcmp(srcMode,'hybrid');
+%   'path': a filopodium is a PATH WITH A LIFETIME (buildFilopodiaPathTracks):
+%       detected once per ~10 s window on time-averaged ridge maps, linked by
+%       path overlap, glued and anchored by the P3 punctum tracks lying on it,
+%       and read in every frame along the path (base = edge crossing, tip =
+%       end of the ridge, never short of the most distal tracked punctum).
+isPath   = strcmp(srcMode,'path');
+pathX    = [];
 morphInfo = {};
 shaftSrc = adhesionInfo;          % puncta that can be assigned to shafts
 
@@ -73,8 +80,8 @@ trkVars = {}; if exist(trkFile,'file')==2, trkVars = who('-file', trkFile); end
 if all(ismember({'adhesionTracks','tracksFinal'}, trkVars))
     Strk = load(trkFile,'adhesionTracks','tracksFinal');
     adhesionTracks = Strk.adhesionTracks; tracksFinalAll = Strk.tracksFinal;
-elseif strcmp(srcMode0,'morph')
-    % morph filopodia are linked here, P3 tracks are not needed
+elseif any(strcmp(srcMode0,{'morph','path'}))
+    % morph filopodia are linked here, P3 tracks are not needed (path source: without them every filopodium is grade B)
     adhesionTracks = struct('trackId',{},'frames',{},'featIdx',{},'pos',{},'dist',{}); tracksFinalAll = [];
     fprintf('No usable P3 tracks for this movie; not needed for the morph source.\n');
 else
@@ -114,6 +121,12 @@ end
 
 %% morph source: detect filopodia per frame and link them over time
 fromMorph = false(1, numel(adhesionTracks));   % per track: morph filopodium (true) or tracked punctum (false)
+if isPath
+    [adhesionTracks, pathX, shaftSrc] = buildFilopodiaPathTracks(movieData, segOutDir, p, nF, ...
+        bodyByFrame, resByFrame, thetaByFrame, distByFrame, adhesionTracks);
+    fromMorph = true(1, numel(adhesionTracks));
+    tracksFinalAll = tracksFinalAll([]);
+end
 if isMorph
     punctaTracks = adhesionTracks;
     [adhesionTracks, morphInfo] = morphDetectAndLink(movieData, iChan, segOutDir, p, nF, distByFrame);
@@ -163,7 +176,9 @@ for i = 1:nTr
     if numel(tr.frames)<minLife || max(tr.dist)<minTipDist, continue; end
     P2 = tr.pos-mean(tr.pos,1);
     ev = sort(eig((P2'*P2)/max(1,size(P2,1)-1)),'descend');
-    if sqrt(sum(ev))<minSpread || ev(1)/max(sum(ev),eps)>=linFrac
+    % (the straight-trajectory test is for punctum tips; a path-source tip is
+    % the end of a ridge and needs no such test)
+    if isPath || sqrt(sum(ev))<minSpread || ev(1)/max(sum(ev),eps)>=linFrac
         tipEligible(i) = true;
     end
 end
@@ -193,6 +208,18 @@ end
 tr1 = repmat({[]},1,nTip);             % per tip: struct array over its frames
 for f = 1:nTip, tr1{f} = repmat(struct('ok',false,'path',[],'L',NaN,'ang',NaN,'mode','none','support',NaN), numel(tipTracks(f).frames),1); end
 tipFromMorph = fromMorph(tipIdx);
+if isPath
+    % shafts come ready from the path builder: nothing is traced per frame
+    for f = 1:nTip
+        g = tipIdx(f);
+        for j = 1:numel(tipTracks(f).frames)
+            Pj = pathX(g).paths{j};
+            tr1{f}(j) = struct('ok',true,'path',Pj,'L',sum(hypot(diff(Pj(:,1)), diff(Pj(:,2)))), ...
+                'ang',atan2(Pj(end,2)-Pj(1,2), Pj(end,1)-Pj(1,1)),'mode','kymo','support',NaN);
+        end
+    end
+    obs = cell(1,nF);
+end
 if isMorph, fprintf('Morph source: shafts of morph filopodia are their per-frame traces.\n'); end
 fprintf('Pass A: tracing shafts for %d tip tracks over %d frames...\n', nTip, nF);
 progressText(0,'Pass A: shaft tracing','Filopodia P4 pass A');
@@ -251,6 +278,7 @@ maxLen = getfielddef(p,'MaxShaftLen',200);
 minTipD= getfielddef(p,'MinTipDist',6);
 nRebased = 0;
 for f = 1:nTip
+    if isPath, continue; end          % path source: base and shape are already consistent by construction
     T = tr1{f}; okj = find([T.ok]); okj = okj(:); n = numel(okj);
     if n < 2, continue; end
     B = zeros(n,2);
@@ -331,6 +359,7 @@ dsWin = getfielddef(p,'DespikeHalfWin',2); dsK = getfielddef(p,'DespikeMAD',3); 
 nSpike = 0; nTipFr = 0;
 if dsWin > 0
     for f = 1:nTip
+        if isPath, continue; end      % path source: the length is already median-filtered in time
         T = tr1{f}; okj = find([T.ok]); n = numel(okj);
         if n < 5, continue; end
         Lv  = double([T(okj).L]);
@@ -390,7 +419,9 @@ fprintf('Tip outliers: %d of %d filopodium-frames (%.1f%%) had an isolated tip j
 % A track whose own tips lie off the reference path (it swings sideways) is
 % left as it was.
 kymoByTip = cell(nTip,1);
-if strcmpi(getfielddef(p,'TipRefine','none'),'kymograph')
+if isPath
+    for f = 1:nTip, kymoByTip{f} = pathX(tipIdx(f)).kymo; end
+elseif strcmpi(getfielddef(p,'TipRefine','none'),'kymograph')
     nRef = 0; nSkipK = 0;
     for f = 1:nTip
         if ~tipFromMorph(f) || isempty(tr1{f}), continue; end
@@ -430,12 +461,13 @@ W = size(bodyByFrame{find(~cellfun(@isempty,bodyByFrame),1)},2);
 
 keep = false(1,nTip); fr = cell(1,nTip); L = cell(1,nTip); tipP = cell(1,nTip);
 baseP = cell(1,nTip); pth = cell(1,nTip); mode = cell(1,nTip); angs = nan(1,nTip); supC = cell(1,nTip);
+okC = cell(1,nTip);     % per tip: indices (into its track) of the frames that were kept
 for f = 1:nTip
     T = tr1{f}; okj = find([T.ok]);
     if isempty(okj) || numel(okj)/numel(T) < reachFrac, continue; end
     sup = [T(okj).support]; sup = sup(isfinite(sup));
     if ~tipFromMorph(f) && ~isempty(sup) && median(sup) < minSup, nLowSup = nLowSup + 1; continue; end
-    keep(f) = true; supC{f} = [T(okj).support];
+    keep(f) = true; supC{f} = [T(okj).support]; okC{f} = okj;
     fr{f} = tipTracks(f).frames(okj);
     tipP{f} = double(tipTracks(f).pos(okj,:));
     L{f} = [T(okj).L];
@@ -497,7 +529,8 @@ end
 roleByTrack = repmat({'background'},1,nTr);
 filopodia = struct('tipTrackId',{},'frames',{},'tipPos',{},'basePos',{}, ...
     'L',{},'L_nm',{},'velocity_nmps',{},'lifetime',{},'ang',{}, ...
-    'shaftPath',{},'shaftMode',{},'mergedTrackIds',{},'shaftSupport',{},'kymo',{});
+    'shaftPath',{},'shaftMode',{},'mergedTrackIds',{},'shaftSupport',{},'kymo',{}, ...
+    'grade',{},'tipAdhPos',{},'tipAdhTrackId',{},'adhTrackIds',{});
 progressText(0,'Pass B: assembling','Filopodia P4 pass B');
 accIdx = find(keep & mergedInto==0);
 for ff = 1:numel(accIdx)
@@ -520,6 +553,15 @@ for ff = 1:numel(accIdx)
     filopodia(n).mergedTrackIds= mergedIds{f};
     filopodia(n).shaftSupport  = supC{f};
     filopodia(n).kymo          = kymoByTip{f};    % kymograph used for the tip (empty unless TipRefine = 'kymograph')
+    % path source: grade ('A' = has P3 punctum tracks, 'B' = ridge only), the
+    % tip adhesion (most distal attached P3 punctum) per frame, and the ids of
+    % all attached P3 tracks. Empty for the other sources.
+    filopodia(n).grade = ''; filopodia(n).tipAdhPos = []; filopodia(n).tipAdhTrackId = []; filopodia(n).adhTrackIds = [];
+    if isPath
+        g = tipIdx(f); okSel = okC{f};
+        filopodia(n).grade = pathX(g).grade; filopodia(n).adhTrackIds = pathX(g).adhTrackIds;
+        filopodia(n).tipAdhPos = pathX(g).tipAdhPos(okSel,:); filopodia(n).tipAdhTrackId = pathX(g).tipAdhId(okSel);
+    end
     for j = 1:numel(fr{f})
         t = fr{f}(j); P = pth{f}{j}; x0 = tipP{f}(j,1); y0 = tipP{f}(j,2);
         posByFrame.tip{t}(end+1,:)  = [x0 y0];

@@ -239,6 +239,22 @@ S.baseStep_nm_median = md0(allBase); S.baseStep_nm_p95 = q(allBase, 0.95); S.bas
 S.fracWithShaftAdh = mean(T.nShaftAdhMean > 0); S.nShaftAdhMean = mean(T.nShaftAdhMean, 'omitnan');
 S.shaftAdhLife_s_median = md0(allAdhLife); S.shaftAdhSpeed_nmps_median = md0(allAdhSpeed);
 
+if isfield(filo, 'grade') && any(~cellfun(@isempty, {filo.grade}))
+    gA = nnz(strcmp({filo.grade}, 'A')); gB = nnz(strcmp({filo.grade}, 'B'));
+    S.nGradeA = gA; S.nGradeB = gB;
+    % tip adhesion (P3 punctum) step, for the frames that have one in both
+    adStep = [];
+    for k = 1:nFilo
+        ta = filo(k).tipAdhPos; fr = double(filo(k).frames(:));
+        if size(ta,1) < 2, continue; end
+        dd = hypot(diff(ta(:,1)), diff(ta(:,2)))*pix; dd = dd(diff(fr) == 1 & isfinite(dd));
+        adStep = [adStep; dd(:)]; %#ok<AGROW>
+    end
+    S.tipAdhStep_nm_median = md0(adStep);
+    S.fracFramesWithTipAdh = mean(arrayfun(@(q) mean(isfinite(q.tipAdhPos(:,1))), filo(~cellfun(@isempty, {filo.tipAdhPos}))));
+    fprintf('\nGRADE  A (with P3 punctum track): %d   B (ridge only): %d\n', gA, gB);
+    fprintf('  tip adhesion present in %.0f%% of frames; its frame-to-frame step: median %.0f nm\n', 100*S.fracFramesWithTipAdh, S.tipAdhStep_nm_median);
+end
 fprintf('\nCONTINUITY\n');
 fprintf('  lifetime: median %.1f s (%g frames); coverage median %.2f; %.0f%% of filopodia have no gap\n', S.lifetime_s_median, S.nFrames_median, S.coverage_median, 100*S.fracNoGaps);
 fprintf('  frames: %.0f%% own trace, %.0f%% refitted from a neighbour frame, %.0f%% straight segment, %.0f%% tip outlier replaced\n', 100*S.fracFramesDetected, 100*S.fracFramesFitted, 100*S.fracFramesAnchored, 100*S.fracFramesDespiked);

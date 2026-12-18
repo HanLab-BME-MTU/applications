@@ -53,9 +53,9 @@ ud.ddChannel = uidropdown(sp,'Items',shortNames,'ItemsData',1:numel(chanNames),'
 ud.ddChannel.Layout.Row=r; ud.ddChannel.Layout.Column=2;
 
 r=r+1; lbl(sp,r,'Filopodia from');
-srcNow = lower(gf(fp,'FilopodiaSource','punctum')); if ~any(strcmp(srcNow,{'punctum','morph','hybrid'})), srcNow = 'punctum'; end
-ud.ddSource = uidropdown(sp,'Items',{'punctum','morph','hybrid'},'Value',srcNow, ...
-    'Tooltip','punctum: tracked talin punctum = tip, shaft traced to the body. morph: filopodia from the steerable ridge response (no punctum needed); P2/P3 puncta become shaft adhesions. hybrid: both, merged (dim shaft with a bright tip adhesion)');
+srcNow = lower(gf(fp,'FilopodiaSource','punctum')); if ~any(strcmp(srcNow,{'punctum','morph','path'})), srcNow = 'punctum'; end    % (the former 'hybrid' is replaced by 'path')
+ud.ddSource = uidropdown(sp,'Items',{'punctum','morph','path'},'Value',srcNow, ...
+    'Tooltip','punctum: tracked talin punctum = tip, shaft traced to the body. morph: filopodia re-detected in every frame from the ridge response and linked by base. path: filopodium = path with a lifetime, detected per 10 s window, anchored by the P3 punctum tracks on it and read per frame along the path (tip adhesion from P3 + morphological tip)');
 ud.ddSource.Layout.Row=r; ud.ddSource.Layout.Column=2;
 
 mp0 = gf(fp,'Morph',struct()); if ~isstruct(mp0), mp0 = struct(); end
@@ -196,7 +196,7 @@ end
 % tips present in this frame, taken from the P3 tracks (live, not from a
 % previous P4 run), then shaft-traced with the CURRENT parameters.
 isHyb = strcmp(p.FilopodiaSource,'hybrid'); nMorphPrev = 0;
-if any(strcmp(p.FilopodiaSource,{'morph','hybrid'}))
+if any(strcmp(p.FilopodiaSource,{'morph','hybrid','path'}))
     % morph source: the filopodia of this frame are detected live, exactly as
     % the P4 worker does per frame (linking over time happens only in the run)
     fm = [];
@@ -223,7 +223,11 @@ if any(strcmp(p.FilopodiaSource,{'morph','hybrid'}))
     nMorphPrev = numel(fm);
     if ~isHyb
         hold(ud.ax,'off');
-        title(ud.ax, sprintf('frame %d   morph filopodia=%d   (live preview, single frame)', fr, numel(fm)));
+        if strcmp(p.FilopodiaSource,'path')
+            title(ud.ax, sprintf('frame %d   ridge filopodia=%d   (single-frame detection only; the run detects per window, links paths and attaches P3 tracks)', fr, numel(fm)));
+        else
+            title(ud.ax, sprintf('frame %d   morph filopodia=%d   (live preview, single frame)', fr, numel(fm)));
+        end
         ud.ax.XTick=[]; ud.ax.YTick=[]; return;
     end
 end

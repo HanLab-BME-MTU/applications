@@ -129,6 +129,10 @@ classdef FilopodiaClassificationProcess < DataProcessingProcess
             funParams.DetProcessIndex = [];     % []->find FilopodiaDetectionProcess
             % --- tip eligibility (only WELL-TRACKED adhesions drive geometry) ---
             funParams.FilopodiaSource = 'punctum'; % 'punctum' (tracked talin punctum = tip) | 'morph' (filopodia from the steerable ridge response, no punctum needed; puncta become shaft adhesions) | 'hybrid' (both, merged)
+            % 'path' (recommended for dim or missing puncta): filopodium = path with a lifetime; detected once per PathWindow_s,
+            % linked by path overlap, anchored by the P3 punctum tracks on it, read per frame along the path (see buildFilopodiaPathTracks)
+            funParams.PathWindow_s    = 10;     % 'path': window (s) of time-averaged ridge maps per detection
+            funParams.AttachDist      = 3;      % 'path': px, a P3 punctum within this distance of a path lies on it
             funParams.Morph           = struct();  % 'morph': overrides of detectFilopodiaMorph parameters, e.g. struct('MaxGap',20); also TemporalWin (frames on each side averaged, default 1)
             funParams.LinkBaseTol     = 12;     % px; 'morph': max base displacement between frames to continue a filopodium
             funParams.LinkTipTol      = 40;     % px; 'morph': max tip displacement between frames
