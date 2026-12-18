@@ -117,6 +117,11 @@ ud.efLenPen = uieditfield(sp,'numeric','Value',gf(fp,'LenPenalty',0.6),'Limits',
     'Tooltip','Higher prefers shorter, more radial shafts');
 ud.efLenPen.Layout.Row=r; ud.efLenPen.Layout.Column=2;
 
+r=r+1; lbl(sp,r,'Kymograph tip (morph)');
+ud.cbKymo = uicheckbox(sp,'Text','read tip along a fixed path','Value',strcmpi(gf(fp,'TipRefine','none'),'kymograph'), ...
+    'Tooltip','morph only, applied in the run (not in this single-frame preview): tip and base are read from a kymograph along one reference path per filopodium, which removes frame-to-frame tip jitter');
+ud.cbKymo.Layout.Row=r; ud.cbKymo.Layout.Column=2;
+
 r=r+1; lbl(sp,r,'Merge tips on one shaft');
 ud.cbMerge = uicheckbox(sp,'Text','merge tracks lying on a longer shaft','Value',logical(gf(fp,'MergeTips',true)), ...
     'Tooltip','Several tips detected on one filopodium become one (preview: same frame; batch: over time)');
@@ -318,6 +323,7 @@ p.MinReachFrac   = ud.efReach.Value;
 p.MinShaftSupport= ud.efSupport.Value;
     p.RidgeGuide     = ud.cbRidge.Value;
     p.MergeTips      = ud.cbMerge.Value;
+    if ud.cbKymo.Value, p.TipRefine = 'kymograph'; else, p.TipRefine = 'none'; end
 p.LenPenalty     = ud.efLenPen.Value;
 end
 

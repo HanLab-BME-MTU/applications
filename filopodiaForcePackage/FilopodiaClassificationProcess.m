@@ -133,6 +133,9 @@ classdef FilopodiaClassificationProcess < DataProcessingProcess
             funParams.LinkBaseTol     = 12;     % px; 'morph': max base displacement between frames to continue a filopodium
             funParams.LinkTipTol      = 40;     % px; 'morph': max tip displacement between frames
             funParams.LinkGapFrames   = 2;      % 'morph': frames a filopodium may be missed and still continue
+            funParams.TipRefine       = 'none'; % 'none' | 'kymograph': re-read tip and base of morph tracks along one fixed reference path per filopodium
+            funParams.KymoK           = 3;      % kymograph threshold = median + KymoK robust SDs of the background on the same line
+            funParams.KymoGapPx       = 8;      % px below threshold tolerated along the path
             funParams.DespikeHalfWin  = 2;      % frames on each side used to find isolated tip jumps (0 = off)
             funParams.DespikeMAD      = 3;      % a length this many robust SDs from its neighbours' median is an outlier
             funParams.DespikeMinPx    = 3;      % ... and at least this many px

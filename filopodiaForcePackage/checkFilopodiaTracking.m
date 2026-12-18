@@ -46,6 +46,9 @@ function [T, S] = checkFilopodiaTracking(MDorPath, varargin)
 %   trackingSummary.png       distributions of the measures above
 %   trackingExamples.png      length vs time of the NumExamples longest-lived
 %                             filopodia (filled = detected, open = filled in)
+%   trackingKymographs.png    (if P4 ran with the kymograph tip) kymographs of
+%                             the same filopodia with the tip and base read
+%                             from them
 %   trackingTrajectories.png  tip and base trajectories on the first frame
 %   trackingOverlay.avi       every frame with paths (one colour per
 %                             filopodium, kept over time), tips (dot), bases
@@ -145,7 +148,7 @@ R = struct('id',(1:nFilo)','nFrames',nn,'span',nn,'coverage',nn,'lifetime_s',nn,
     'L_nm_median',nn,'tipAxialStep_nm',nn,'tipLateralStep_nm',nn,'speedJumpFrac',nn,'sawtoothFrac',nn, ...
     'baseStep_nm',nn,'baseDrift_nm',nn,'nShaftAdhMean',nn,'shaftAdhLife_s',nn,'shaftAdhSpeed_nmps',nn);
 allAx = []; allLat = []; allBase = []; allSpeed = []; allAdhLife = []; allAdhSpeed = [];
-modeCount = struct('morph',0,'ridge',0,'fitted',0,'anchored',0,'despiked',0,'other',0);
+modeCount = struct('morph',0,'ridge',0,'kymo',0,'fitted',0,'anchored',0,'despiked',0,'other',0);
 adhOf = cell(nFilo,1);          % per filopodium: cell over its frames of adhesion positions
 for k = 1:nFilo
     fr  = double(filo(k).frames(:));
@@ -157,7 +160,7 @@ for k = 1:nFilo
     for j = 1:n
         m = md{j}; if ~ischar(m), m = 'other'; end
         if isfield(modeCount, m), modeCount.(m) = modeCount.(m) + 1; else, modeCount.other = modeCount.other + 1; end
-        det(j) = any(strcmp(m, {'morph','ridge'}));
+        det(j) = any(strcmp(m, {'morph','ridge','kymo'}));
     end
     R.nFrames(k) = n; R.span(k) = fr(end) - fr(1) + 1; R.coverage(k) = n/R.span(k);
     R.lifetime_s(k) = R.span(k)*dt; R.fracDetected(k) = mean(det);
@@ -207,12 +210,12 @@ T = struct2table(R);
 
 % ---- summary
 md0 = @(x) median(x, 'omitnan'); q = @(x,p) quantileLocal(x, p);
-totM = modeCount.morph + modeCount.ridge + modeCount.fitted + modeCount.anchored + modeCount.despiked + modeCount.other;
+totM = modeCount.morph + modeCount.ridge + modeCount.kymo + modeCount.fitted + modeCount.anchored + modeCount.despiked + modeCount.other;
 S = struct();
 S.movie = MD.getFullPath(); S.source = src; S.nFilopodia = nFilo; S.dt_s = dt; S.pixel_nm = pix;
 S.lifetime_s_median = md0(T.lifetime_s); S.nFrames_median = md0(T.nFrames);
 S.coverage_median = md0(T.coverage); S.fracNoGaps = mean(T.coverage >= 0.999);
-S.fracFramesDetected = (modeCount.morph + modeCount.ridge)/max(totM,1);
+S.fracFramesDetected = (modeCount.morph + modeCount.ridge)/max(totM,1); S.fracFramesKymo = modeCount.kymo/max(totM,1);
 S.fracFramesFitted = modeCount.fitted/max(totM,1); S.fracFramesAnchored = modeCount.anchored/max(totM,1);
 S.fracFramesDespiked = modeCount.despiked/max(totM,1);
 S.tipLateralStep_nm_median = md0(abs(allLat)); S.tipLateralStep_nm_p95 = q(abs(allLat), 0.95);
@@ -226,6 +229,7 @@ S.shaftAdhLife_s_median = md0(allAdhLife); S.shaftAdhSpeed_nmps_median = md0(all
 fprintf('\nCONTINUITY\n');
 fprintf('  lifetime: median %.1f s (%g frames); coverage median %.2f; %.0f%% of filopodia have no gap\n', S.lifetime_s_median, S.nFrames_median, S.coverage_median, 100*S.fracNoGaps);
 fprintf('  frames: %.0f%% own trace, %.0f%% refitted from a neighbour frame, %.0f%% straight segment, %.0f%% tip outlier replaced\n', 100*S.fracFramesDetected, 100*S.fracFramesFitted, 100*S.fracFramesAnchored, 100*S.fracFramesDespiked);
+if S.fracFramesKymo > 0, fprintf('  %.0f%% of frames have tip and base read from the kymograph\n', 100*S.fracFramesKymo); end
 fprintf('TIP (per frame-to-frame step)\n');
 fprintf('  sideways: median %.0f nm, 95th pct %.0f nm   (%.1f / %.1f px)   <- tracking error\n', S.tipLateralStep_nm_median, S.tipLateralStep_nm_p95, S.tipLateralStep_nm_median/pix, S.tipLateralStep_nm_p95/pix);
 fprintf('  along the axis: median %.0f nm, 95th pct %.0f nm   <- growth + error\n', S.tipAxialStep_nm_median, S.tipAxialStep_nm_p95);
@@ -267,7 +271,7 @@ h2 = figure('Color','w','Visible',vis,'Position',[120 80 1300 800]);
 for a = 1:numel(ex)
     k = ex(a); fr = double(filo(k).frames(:)); Lnm = double(filo(k).L(:))*pix;
     md = filo(k).shaftMode; det = false(numel(fr),1);
-    if iscell(md), for j = 1:numel(fr), det(j) = any(strcmp(md{j}, {'morph','ridge'})); end, end
+    if iscell(md), for j = 1:numel(fr), det(j) = any(strcmp(md{j}, {'morph','ridge','kymo'})); end, end
     subplot(nr, nc, a); plot(fr*dt, Lnm, '-', 'Color', [0.6 0.6 0.6]); hold on;
     plot(fr(det)*dt, Lnm(det), 'o', 'MarkerSize', 3, 'MarkerFaceColor', [0 0.45 0.74], 'MarkerEdgeColor', [0 0.45 0.74]);
     plot(fr(~det)*dt, Lnm(~det), 'o', 'MarkerSize', 3, 'MarkerFaceColor', 'w', 'MarkerEdgeColor', [0.85 0.33 0.1]);
@@ -278,11 +282,32 @@ end
 annotation(h2, 'textbox', [0 0.955 1 0.045], 'String', 'length vs time, longest-lived filopodia (filled = own trace in that frame, open = filled in)', 'EdgeColor','none','HorizontalAlignment','center','FontSize',9);
 saveFig(h2, fullfile(outDir, 'trackingExamples.png'));
 
+% ---- kymographs of the same examples (only if P4 ran with TipRefine = 'kymograph')
+if isfield(filo, 'kymo') && any(arrayfun(@(q) ~isempty(q.kymo), filo(ex)))
+    hk = figure('Color','w','Visible',vis,'Position',[130 70 1300 800]);
+    for a = 1:numel(ex)
+        K = filo(ex(a)).kymo; subplot(nr, nc, a);
+        if isempty(K), axis off; title(sprintf('#%d (not refined)', ex(a)), 'FontSize', 8); continue; end
+        Ek = double(K.E); sAx = ((1:size(Ek,1)) - K.refBaseIdx)*pix;
+        imagesc(K.frames*dt, sAx, Ek); axis xy; colormap(gca, gray); hold on;
+        tI = double(K.tipIdx); bI = double(K.baseIdx); tI(~K.ok) = NaN;
+        plot(K.frames*dt, (tI - K.refBaseIdx)*pix, 'r-', 'LineWidth', 1);
+        plot(K.frames*dt, (bI - K.refBaseIdx)*pix, 'c-', 'LineWidth', 1);
+        hold off; title(sprintf('#%d', ex(a)), 'FontSize', 8);
+        if a > (nr-1)*nc, xlabel('time (s)'); end
+        if mod(a-1, nc) == 0, ylabel('position along path (nm)'); end
+    end
+    annotation(hk, 'textbox', [0 0.955 1 0.045], 'String', 'kymographs along the reference path (red = tip, cyan = base / cell edge)', 'EdgeColor','none','HorizontalAlignment','center','FontSize',9);
+    saveFig(hk, fullfile(outDir, 'trackingKymographs.png'));
+    if ~o.Show, close(hk); end
+end
+
 % ---- figure 3: trajectories on the first frame
 cmap = lines(7);
 img1 = loadFilopodiaImage(MD, iChan, 1);
 h3 = figure('Color','w','Visible',vis,'Position',[140 60 900 900]);
 ax3 = axes('Parent', h3); imshow(img1, stretchLim(img1), 'Parent', ax3); hold(ax3, 'on');
+try, ax3.Toolbar.Visible = 'off'; catch, end %#ok<CTCH>
 for k = 1:nFilo
     c = cmap(mod(k-1,7)+1,:);
     tip = double(filo(k).tipPos); bs = double(filo(k).basePos);

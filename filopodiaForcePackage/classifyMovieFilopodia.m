@@ -369,6 +369,38 @@ if dsWin > 0
 end
 fprintf('Tip outliers: %d of %d filopodium-frames (%.1f%%) had an isolated tip jump and were replaced.\n', nSpike, nTipFr, 100*nSpike/max(nTipFr,1));
 
+%% tip refinement by kymograph (TipRefine = 'kymograph'; morph tracks)
+% Per-frame traces end at slightly different places in every frame, and in a
+% dense fan they can run on along a neighbour, so the tip (and the length)
+% jitters. Instead of trusting each frame's own end point, the tip is read
+% along ONE fixed reference path per filopodium:
+%   reference path  the trace of the frame with the 90th-percentile length,
+%                   extended straight at both ends (into the cell and beyond
+%                   the tip)
+%   kymograph       ridge response oriented along that path (max over +/-2 px
+%                   across it), for every frame from the first to the last
+%                   appearance (missed frames included); smoothed 5 px along
+%                   the path and 3 frames in time
+%   base(t)         where the path crosses the cell edge in that frame
+%   tip(t)          last point above threshold going out from the base (gaps
+%                   up to KymoGapPx allowed); threshold = median + KymoK
+%                   robust SDs of the kymograph beyond the reference tip
+%                   (background sampled on the same line); then a 5-frame
+%                   running median over time
+% A track whose own tips lie off the reference path (it swings sideways) is
+% left as it was.
+kymoByTip = cell(nTip,1);
+if strcmpi(getfielddef(p,'TipRefine','none'),'kymograph')
+    nRef = 0; nSkipK = 0;
+    for f = 1:nTip
+        if ~tipFromMorph(f) || isempty(tr1{f}), continue; end
+        [trN, trkN, K] = kymoRefineTrack(tr1{f}, tipTracks(f), bodyByFrame, resByFrame, thetaByFrame, distByFrame, nF, p);
+        if isempty(K), nSkipK = nSkipK + 1; continue; end
+        tr1{f} = trN; tipTracks(f) = trkN; kymoByTip{f} = K; nRef = nRef + 1;
+    end
+    fprintf('Kymograph tip refinement: %d filopodium tracks refined, %d left as they were.\n', nRef, nSkipK);
+end
+
 %% ridge support of every final shaft (evidence that a shaft is really there)
 % Fraction of each path lying on the P1 ridge mask. A long connection drawn
 % across dark background has low support whatever its length, so tracks are
@@ -465,7 +497,7 @@ end
 roleByTrack = repmat({'background'},1,nTr);
 filopodia = struct('tipTrackId',{},'frames',{},'tipPos',{},'basePos',{}, ...
     'L',{},'L_nm',{},'velocity_nmps',{},'lifetime',{},'ang',{}, ...
-    'shaftPath',{},'shaftMode',{},'mergedTrackIds',{},'shaftSupport',{});
+    'shaftPath',{},'shaftMode',{},'mergedTrackIds',{},'shaftSupport',{},'kymo',{});
 progressText(0,'Pass B: assembling','Filopodia P4 pass B');
 accIdx = find(keep & mergedInto==0);
 for ff = 1:numel(accIdx)
@@ -487,6 +519,7 @@ for ff = 1:numel(accIdx)
     filopodia(n).shaftMode     = mode{f};
     filopodia(n).mergedTrackIds= mergedIds{f};
     filopodia(n).shaftSupport  = supC{f};
+    filopodia(n).kymo          = kymoByTip{f};    % kymograph used for the tip (empty unless TipRefine = 'kymograph')
     for j = 1:numel(fr{f})
         t = fr{f}(j); P = pth{f}{j}; x0 = tipP{f}(j,1); y0 = tipP{f}(j,2);
         posByFrame.tip{t}(end+1,:)  = [x0 y0];
@@ -651,6 +684,110 @@ s = struct('bodyMask',[],'res',[],'theta',[]);
 v = who('-file', fn);
 S = load(fn, v{ismember(v, {'bodyMask','res','theta'})});
 for nm = fieldnames(S)', s.(nm{1}) = S.(nm{1}); end
+end
+
+% ===================================================================
+function [tr, trk, K] = kymoRefineTrack(tr, trk, bodyByFrame, resByFrame, thetaByFrame, distByFrame, nF, p)
+% Tip and base of one filopodium track re-read from a kymograph along a fixed
+% reference path (see the main function). K is empty if the track was left
+% unchanged.
+K = [];
+extIn  = getfielddef(p,'KymoExtendIn',15);    % px the reference path is extended into the cell
+kK     = getfielddef(p,'KymoK',3);            % threshold = median + KymoK robust SDs of the background
+gapPx  = getfielddef(p,'KymoGapPx',8);        % px below threshold tolerated along the path
+latTol = getfielddef(p,'KymoLateralTol',4);   % px; own tips farther than this from the path = swinging
+okj = find([tr.ok]);
+if numel(okj) < 5, return; end
+md  = {tr(okj).mode};
+own = okj(ismember(md, {'morph','ridge'})); if numel(own) < 3, own = okj; end
+Ls = double([tr(own).L]); [~,o] = sort(Ls);
+jr = own(o(max(1, round(0.9*numel(o)))));
+Pref = flipud(double(tr(jr).path));                           % base -> tip
+if size(Pref,1) < 2, return; end
+cum = [0; cumsum(hypot(diff(Pref(:,1)), diff(Pref(:,2))))];
+if cum(end) < 5, return; end
+[cumU, iu] = unique(cum);
+s = (0:1:floor(cum(end)))';
+P = [interp1(cumU, Pref(iu,1), s), interp1(cumU, Pref(iu,2), s)];
+nP = size(P,1); k = min(nP, 8);
+u0 = P(1,:) - P(k,:);           n0 = norm(u0); if n0 == 0, return; end, u0 = u0/n0;   % into the cell
+u1 = P(end,:) - P(end-k+1,:);   n1 = norm(u1); if n1 == 0, return; end, u1 = u1/n1;   % beyond the tip
+extOut = round(min(60, max(20, 0.5*nP)));
+Q = [P(1,:) + (extIn:-1:1)'.*u0; P; P(end,:) + (1:extOut)'.*u1];
+nQ = size(Q,1); iRefBase = extIn + 1; iRefTip = extIn + nP;
+ang = atan2(gradient(Q(:,2)), gradient(Q(:,1)));
+% own tips must lie on the reference path
+tipsOwn = double(trk.pos(own,:));
+dTip = min(hypot(tipsOwn(:,1) - Q(:,1)', tipsOwn(:,2) - Q(:,2)'), [], 2);
+if median(dTip) > latTol, return; end
+
+frAll = double(trk.frames(okj));
+frames = max(1, min(frAll)):min(nF, max(frAll)); nFr = numel(frames);
+E = nan(nQ, nFr); inB = false(nQ, nFr);
+for c = 1:nFr
+    t = frames(c);
+    if isempty(resByFrame{t}) || isempty(thetaByFrame{t}) || isempty(bodyByFrame{t}), continue; end
+    R = max(double(resByFrame{t}), 0); Th = double(thetaByFrame{t}); [H,W] = size(R);
+    e = -inf(nQ,1);
+    for off = -2:2
+        xq = Q(:,1) - off*sin(ang); yq = Q(:,2) + off*cos(ang);
+        val = xq >= 1 & yq >= 1 & xq <= W & yq <= H;
+        idx = sub2ind([H W], min(max(round(yq),1),H), min(max(round(xq),1),W));
+        eo = R(idx).*cos(Th(idx) - ang).^2; eo(~val | ~isfinite(eo)) = -inf;
+        e = max(e, eo);
+    end
+    e(~isfinite(e)) = NaN; E(:,c) = e;
+    xc = Q(:,1); yc = Q(:,2); val = xc >= 1 & yc >= 1 & xc <= W & yc <= H;
+    idx = sub2ind([H W], min(max(round(yc),1),H), min(max(round(xc),1),W));
+    inB(:,c) = bodyByFrame{t}(idx) & val;
+end
+if all(isnan(E(:))), return; end
+Es = movmean(movmean(E, 5, 1, 'omitnan'), 3, 2, 'omitnan');
+bgRows = min(nQ, iRefTip + 5):nQ;
+bg = Es(bgRows, :); bg = bg(isfinite(bg));
+if numel(bg) < 20, return; end
+m0 = median(bg); s0 = 1.4826*median(abs(bg - m0));
+if ~(s0 > 0), s0 = std(bg); end
+thr = m0 + kK*s0;
+
+baseI = nan(1,nFr); tipI = nan(1,nFr);
+iSearch = min(nQ, iRefBase + round(0.5*nP));          % the edge crossing is looked for in the proximal half
+for c = 1:nFr
+    if all(isnan(Es(:,c))), continue; end
+    b = find(inB(1:iSearch,c), 1, 'last');
+    if isempty(b), b = iRefBase; end
+    baseI(c) = b;
+end
+baseI = round(movmedian(baseI, 5, 'omitnan'));
+for c = 1:nFr
+    b = baseI(c);
+    if ~isfinite(b), continue; end
+    above = Es(:,c) >= thr; ti = b; g = 0;
+    for q = b+1:nQ
+        if above(q), ti = q; g = 0; else, g = g + 1; if g > gapPx, break; end, end
+    end
+    if ti - b >= 2, tipI(c) = ti; end
+end
+tipI = movmedian(tipI, 5, 'omitnan');
+okc = isfinite(tipI) & isfinite(baseI) & (tipI - baseI >= 2);
+if nnz(okc) < 3, return; end
+tipI = round(tipI);
+
+one = struct('ok',false,'path',[],'L',NaN,'ang',NaN,'mode','none','support',NaN);
+trNew = repmat(one, 1, nFr);
+pos = nan(nFr,2); dst = nan(1,nFr);
+for c = find(okc)
+    Pc = Q(tipI(c):-1:baseI(c), :);                               % tip -> base
+    trNew(c).ok = true; trNew(c).path = Pc; trNew(c).L = tipI(c) - baseI(c);
+    trNew(c).ang = atan2(Pc(end,2)-Pc(1,2), Pc(end,1)-Pc(1,1)); trNew(c).mode = 'kymo';
+    pos(c,:) = Pc(1,:);
+    D = distByFrame{frames(c)};
+    if ~isempty(D), dst(c) = double(D(min(max(round(Pc(1,2)),1),size(D,1)), min(max(round(Pc(1,1)),1),size(D,2)))); end
+end
+tr = trNew;
+trk.frames = frames; trk.pos = pos; trk.dist = dst;
+if isfield(trk,'featIdx'), trk.featIdx = zeros(1,nFr); end
+K = struct('E',single(Es),'frames',frames,'tipIdx',tipI,'baseIdx',baseI,'ok',okc,'thr',thr,'refBaseIdx',iRefBase,'refTipIdx',iRefTip);
 end
 
 % ===================================================================
