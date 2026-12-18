@@ -260,17 +260,48 @@ for r = roots
     thr = m0 + kK*s0;
 
     iRB = extIn + 1;
-    baseI = nan(1,nFr); Lk = nan(1,nFr);
+    baseI = nan(1,nFr); Lk = nan(1,nFr); hasE = false(1,nFr);
+    % per-frame threshold: the background on the same line in that frame and
+    % its 2 neighbours on each side (a dim or noisy frame gets its own level);
+    % the filopodium-wide threshold is used when there are too few samples
+    thrC = repmat(thr, 1, nFr);
+    for c = 1:nFr
+        nb = max(1,c-2):min(nFr,c+2); nb = nb(segOf(nb) == segOf(c)); v = [];
+        for q = nb
+            e = Ecell{q}; if isempty(e), continue; end
+            v = [v; e(min(numel(e), iRT(segOf(q))+5):end)]; %#ok<AGROW>
+        end
+        v = v(isfinite(v));
+        if numel(v) >= 30
+            mv = median(v); sv = 1.4826*median(abs(v - mv));
+            if sv > 0, thrC(c) = min(thr, mv + kK*sv); end       % never stricter than the filopodium-wide level
+        end
+    end
     for c = 1:nFr
         e = Ecell{c}; if isempty(e) || all(isnan(e)), continue; end
         s = segOf(c); nQ = numel(e);
         iSearch = min(nQ, iRB + round(0.5*(iRT(s) - iRB)));
-        b = find(inBcell{c}(1:iSearch), 1, 'last'); if isempty(b), b = iRB; end
-        baseI(c) = b;
+        % base = where the path FIRST leaves the cell going outward (the path
+        % starts KymoExtendIn px inside). A patch of mask farther out along the
+        % path (mask noise, another part of the cell) is ignored. If the path
+        % does not start inside the cell or never leaves it in its proximal
+        % half, the base of this frame is unknown and is taken from its
+        % neighbours in time.
+        ib = inBcell{c}(1:iSearch);
+        if ~ib(1), baseI(c) = NaN; hasE(c) = true; continue; end
+        qo = find(~ib, 1, 'first');
+        if isempty(qo), baseI(c) = NaN; else, baseI(c) = qo - 1; end
+        hasE(c) = true;
     end
-    for s = unique(segOf)                           % base: running median within a window's path
-        cols = find(segOf == s); baseI(cols) = round(movmedian(baseI(cols), 5, 'omitnan'));
+    % the cell edge moves slowly: running median over ~20 s, then frames with
+    % an unknown base take the nearest known one (the reference base if none)
+    wB = max(5, 2*round(10/dt) + 1);
+    baseI = movmedian(baseI, wB, 'omitnan');
+    kn = find(isfinite(baseI));
+    for c = find(hasE & ~isfinite(baseI))
+        if isempty(kn), baseI(c) = iRB; else, [~, kq] = min(abs(kn - c)); baseI(c) = baseI(kn(kq)); end
     end
+    baseI = round(baseI);
     % END OF THE FILOPODIUM IN EACH FRAME. The reference path was validated
     % by the detector as a whole, and its stretch next to the cell is often
     % dim (the detector joins ridge pieces to the cell across such stretches),
@@ -281,7 +312,7 @@ for r = roots
     %     reading goes on outward, stopping at a gap longer than KymoGapPx
     for c = 1:nFr
         b = baseI(c); if ~isfinite(b), continue; end
-        e = Ecell{c}; above = double(e >= thr); nE = numel(e);
+        e = Ecell{c}; above = double(e >= thrC(c)); nE = numel(e);
         iT = min(nE, iRT(segOf(c)));
         if iT - b < 2, continue; end
         dens = movmean(above, [9 0]);                 % fraction above threshold over the 10 px up to each point
