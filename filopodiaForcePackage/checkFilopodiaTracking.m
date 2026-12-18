@@ -44,6 +44,7 @@ function [T, S] = checkFilopodiaTracking(MDorPath, varargin)
 % OUTPUT (folder <P4 output>/trackingCheck, or 'OutputDir')
 %   trackingCheck.csv / .mat  table T (one row per filopodium), summary S
 %   trackingSummary.png       distributions of the measures above
+%   trackingCountPerFrame.png number of filopodia in each frame over time
 %   trackingExamples.png      length vs time of the NumExamples longest-lived
 %                             filopodia (filled = detected, open = filled in)
 %   trackingKymographs.png    (if P4 ran with the kymograph tip) kymographs of
@@ -292,6 +293,24 @@ if isempty(allAdhLife), axis off; text(0.05, 0.5, 'no shaft adhesions');
 else, histClip(allAdhLife, 20); xlabel('s'); title('shaft adhesion tracklet life'); end
 annotation(h1, 'textbox', [0 0.955 1 0.045], 'String', sprintf('%s   (%s, %d filopodia)', MD.getFullPath(), src, nFilo), 'EdgeColor','none','HorizontalAlignment','center','Interpreter','none','FontSize',8);
 saveFig(h1, fullfile(outDir, 'trackingSummary.png'));
+
+% ---- filopodia per frame: a real population changes slowly, so sudden
+% steps mean filopodia are being switched on and off by the detection
+cntF = zeros(1, nF);
+for k = 1:nFilo
+    fr = double(filo(k).frames(:)); fr = fr(fr >= 1 & fr <= nF);
+    cntF(fr) = cntF(fr) + 1;
+end
+dC = abs(diff(cntF));
+S.countPerFrame_median = median(cntF); S.countPerFrame_min = min(cntF); S.countPerFrame_max = max(cntF);
+S.countStep_median = median(dC); S.countStep_max = max([dC 0]);
+fprintf('COUNT PER FRAME\n  median %g (range %g to %g); change between consecutive frames: median %g, largest %g\n', ...
+    S.countPerFrame_median, S.countPerFrame_min, S.countPerFrame_max, S.countStep_median, S.countStep_max);
+hc = figure('Color','w','Visible',vis,'Position',[160 160 900 320]);
+plot((0:nF-1)*dt, cntF, '-', 'Color', [0 0.45 0.74], 'LineWidth', 1); xlabel('time (s)'); ylabel('filopodia in the frame');
+title('number of filopodia per frame'); ylim([0 max(cntF)*1.1 + 1]);
+saveFig(hc, fullfile(outDir, 'trackingCountPerFrame.png'));
+if ~o.Show, close(hc); end
 
 % ---- figure 2: length vs time of the longest-lived filopodia
 [~, ord] = sort(T.nFrames, 'descend'); ex = ord(1:min(o.NumExamples, nFilo));
