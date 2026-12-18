@@ -133,6 +133,9 @@ classdef FilopodiaClassificationProcess < DataProcessingProcess
             funParams.LinkBaseTol     = 12;     % px; 'morph': max base displacement between frames to continue a filopodium
             funParams.LinkTipTol      = 40;     % px; 'morph': max tip displacement between frames
             funParams.LinkGapFrames   = 2;      % 'morph': frames a filopodium may be missed and still continue
+            funParams.DespikeHalfWin  = 2;      % frames on each side used to find isolated tip jumps (0 = off)
+            funParams.DespikeMAD      = 3;      % a length this many robust SDs from its neighbours' median is an outlier
+            funParams.DespikeMinPx    = 3;      % ... and at least this many px
             funParams.MinTipLifetime  = 5;      % frames (legacy; used only if MinTipLifetime_s is empty)
             funParams.MinTipLifetime_s = 22;    % seconds; min tip track lifetime (>= 3 frames always)
             funParams.MinLinearFrac   = 0.6;    % lower: allow lateral-sweeping filopodia

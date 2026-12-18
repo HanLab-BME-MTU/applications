@@ -145,7 +145,7 @@ R = struct('id',(1:nFilo)','nFrames',nn,'span',nn,'coverage',nn,'lifetime_s',nn,
     'L_nm_median',nn,'tipAxialStep_nm',nn,'tipLateralStep_nm',nn,'speedJumpFrac',nn,'sawtoothFrac',nn, ...
     'baseStep_nm',nn,'baseDrift_nm',nn,'nShaftAdhMean',nn,'shaftAdhLife_s',nn,'shaftAdhSpeed_nmps',nn);
 allAx = []; allLat = []; allBase = []; allSpeed = []; allAdhLife = []; allAdhSpeed = [];
-modeCount = struct('morph',0,'ridge',0,'fitted',0,'anchored',0,'other',0);
+modeCount = struct('morph',0,'ridge',0,'fitted',0,'anchored',0,'despiked',0,'other',0);
 adhOf = cell(nFilo,1);          % per filopodium: cell over its frames of adhesion positions
 for k = 1:nFilo
     fr  = double(filo(k).frames(:));
@@ -207,13 +207,14 @@ T = struct2table(R);
 
 % ---- summary
 md0 = @(x) median(x, 'omitnan'); q = @(x,p) quantileLocal(x, p);
-totM = modeCount.morph + modeCount.ridge + modeCount.fitted + modeCount.anchored + modeCount.other;
+totM = modeCount.morph + modeCount.ridge + modeCount.fitted + modeCount.anchored + modeCount.despiked + modeCount.other;
 S = struct();
 S.movie = MD.getFullPath(); S.source = src; S.nFilopodia = nFilo; S.dt_s = dt; S.pixel_nm = pix;
 S.lifetime_s_median = md0(T.lifetime_s); S.nFrames_median = md0(T.nFrames);
 S.coverage_median = md0(T.coverage); S.fracNoGaps = mean(T.coverage >= 0.999);
 S.fracFramesDetected = (modeCount.morph + modeCount.ridge)/max(totM,1);
 S.fracFramesFitted = modeCount.fitted/max(totM,1); S.fracFramesAnchored = modeCount.anchored/max(totM,1);
+S.fracFramesDespiked = modeCount.despiked/max(totM,1);
 S.tipLateralStep_nm_median = md0(abs(allLat)); S.tipLateralStep_nm_p95 = q(abs(allLat), 0.95);
 S.tipAxialStep_nm_median = md0(abs(allAx));    S.tipAxialStep_nm_p95 = q(abs(allAx), 0.95);
 S.speedJumpFrac = mean(allSpeed > o.MaxSpeed_nmps); S.MaxSpeed_nmps = o.MaxSpeed_nmps;
@@ -224,7 +225,7 @@ S.shaftAdhLife_s_median = md0(allAdhLife); S.shaftAdhSpeed_nmps_median = md0(all
 
 fprintf('\nCONTINUITY\n');
 fprintf('  lifetime: median %.1f s (%g frames); coverage median %.2f; %.0f%% of filopodia have no gap\n', S.lifetime_s_median, S.nFrames_median, S.coverage_median, 100*S.fracNoGaps);
-fprintf('  frames: %.0f%% own trace, %.0f%% refitted from a neighbour frame, %.0f%% straight segment\n', 100*S.fracFramesDetected, 100*S.fracFramesFitted, 100*S.fracFramesAnchored);
+fprintf('  frames: %.0f%% own trace, %.0f%% refitted from a neighbour frame, %.0f%% straight segment, %.0f%% tip outlier replaced\n', 100*S.fracFramesDetected, 100*S.fracFramesFitted, 100*S.fracFramesAnchored, 100*S.fracFramesDespiked);
 fprintf('TIP (per frame-to-frame step)\n');
 fprintf('  sideways: median %.0f nm, 95th pct %.0f nm   (%.1f / %.1f px)   <- tracking error\n', S.tipLateralStep_nm_median, S.tipLateralStep_nm_p95, S.tipLateralStep_nm_median/pix, S.tipLateralStep_nm_p95/pix);
 fprintf('  along the axis: median %.0f nm, 95th pct %.0f nm   <- growth + error\n', S.tipAxialStep_nm_median, S.tipAxialStep_nm_p95);

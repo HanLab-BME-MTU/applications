@@ -317,6 +317,58 @@ for f = 1:nTip
 end
 fprintf('Persistent base: %d filopodium-frames re-attached to their track''s base.\n', nRebased);
 
+%% tip outliers: isolated jumps of the tip
+% In a single frame a trace can stop early (a dim stretch) or run on along a
+% neighbour, so the length jumps for that frame and comes back. A frame is an
+% outlier if its length differs from the median of its DespikeHalfWin
+% neighbours on each side by more than DespikeMAD robust SDs of those
+% neighbours (and by more than DespikeMinPx). Its tip is then interpolated in
+% time between the nearest accepted frames and its shaft is the path of the
+% nearest accepted frame refitted to that tip and to its own base (mode
+% 'despiked'). Sustained changes (growth, retraction, a real step that lasts)
+% are not outliers by this test and are kept. DespikeHalfWin 0 switches it off.
+dsWin = getfielddef(p,'DespikeHalfWin',2); dsK = getfielddef(p,'DespikeMAD',3); dsMin = getfielddef(p,'DespikeMinPx',3);
+nSpike = 0; nTipFr = 0;
+if dsWin > 0
+    for f = 1:nTip
+        T = tr1{f}; okj = find([T.ok]); n = numel(okj);
+        if n < 5, continue; end
+        Lv  = double([T(okj).L]);
+        frv = double(tipTracks(f).frames(okj)); frv = frv(:)';
+        tp  = double(tipTracks(f).pos(okj,:));
+        out = false(1,n);
+        for a = 1:n
+            nb = max(1,a-dsWin):min(n,a+dsWin); nb(nb == a) = [];
+            m0 = median(Lv(nb)); s0 = 1.4826*median(abs(Lv(nb) - m0));
+            out(a) = abs(Lv(a) - m0) > max(dsMin, dsK*s0);
+        end
+        nTipFr = nTipFr + n;
+        gi = find(~out);
+        if ~any(out) || numel(gi) < 2, continue; end
+        for a = find(out)
+            j = okj(a);
+            if frv(a) > frv(gi(1)) && frv(a) < frv(gi(end))
+                tipNew = [interp1(frv(gi), tp(gi,1), frv(a)), interp1(frv(gi), tp(gi,2), frv(a))];
+            else
+                [~,i0] = min(abs(frv(gi) - frv(a))); tipNew = tp(gi(i0),:);
+            end
+            [~,ii] = min(abs(gi - a)); Pr = double(T(okj(gi(ii))).path);        % tip -> base
+            bs = double(T(j).path(end,:));
+            Pn = [tipNew; bs];
+            zr = complex(Pr(:,1)-Pr(1,1), Pr(:,2)-Pr(1,2));
+            if abs(zr(end)) >= 1
+                zn = zr * (complex(bs(1)-tipNew(1), bs(2)-tipNew(2)) / zr(end));
+                Pn = [tipNew(1) + real(zn), tipNew(2) + imag(zn)];
+            end
+            tr1{f}(j).path = Pn; tr1{f}(j).L = sum(hypot(diff(Pn(:,1)), diff(Pn(:,2))));
+            tr1{f}(j).ang = atan2(bs(2)-tipNew(2), bs(1)-tipNew(1)); tr1{f}(j).mode = 'despiked';
+            tipTracks(f).pos(j,:) = tipNew;
+            nSpike = nSpike + 1;
+        end
+    end
+end
+fprintf('Tip outliers: %d of %d filopodium-frames (%.1f%%) had an isolated tip jump and were replaced.\n', nSpike, nTipFr, 100*nSpike/max(nTipFr,1));
+
 %% ridge support of every final shaft (evidence that a shaft is really there)
 % Fraction of each path lying on the P1 ridge mask. A long connection drawn
 % across dark background has low support whatever its length, so tracks are
