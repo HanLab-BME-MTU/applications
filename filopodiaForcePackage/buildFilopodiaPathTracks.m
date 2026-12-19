@@ -25,8 +25,12 @@ function [trk, X, shaftSrc, winInfo] = buildFilopodiaPathTracks(movieData, segOu
 %      extended at both ends: base(t) = where it crosses the cell edge in that
 %      frame; end(t) = last point above threshold going out (gaps up to
 %      KymoGapPx; threshold = median + KymoK robust SDs of the response
-%      beyond the path end on the same lines); 5-frame running median of the
-%      length over time.
+%      beyond the path end on the same lines). The end is chosen OVER TIME
+%      (KymoEndMethod 'viterbi'): the sequence of ends that maximises the
+%      closeness to every frame's reading minus KymoJumpCost_s (in frames) per
+%      px the end moves between frames (L1 total variation: excursions shorter
+%      than ~2 x KymoJumpCost_s are not followed, alternation is suppressed).
+%      'median' = ~20 s running median of the per-frame ends (before 2026-12-19).
 %   5. TWO TIPS. tip adhesion = the most distal attached P3 punctum of that
 %      frame (position and identity straight from P3); morphological tip =
 %      the end read in step 4, never short of the tip adhesion.
@@ -47,7 +51,8 @@ function [trk, X, shaftSrc, winInfo] = buildFilopodiaPathTracks(movieData, segOu
 % Parameters (funParams of P4; detector overrides in funParams.Morph)
 %   PathWindow_s 10, PathLinkGapWindows 3, PathExtendWindows 2, PathLinkDist 4, PathMinOverlap 0.6,
 %   PathLinkAngle 25, PathLinkBase 15, AttachDist 3, AttachFrac 0.5,
-%   GlueGapWindows 3, PathBaseTol 8, PathGapFill_s 10, KymoExtendIn 15, KymoK 3, KymoGapPx 8, KymoRelFrac 0.25
+%   GlueGapWindows 3, PathBaseTol 8, PathGapFill_s 10, KymoExtendIn 15, KymoK 3, KymoGapPx 8, KymoRelFrac 0.25,
+%   KymoEndMethod 'viterbi', KymoJumpCost_s 5
 % Sangyoon J. Han / 2026
 
 mp       = gfd(p,'Morph',struct());
@@ -67,6 +72,8 @@ gapPx    = gfd(p,'KymoGapPx',8);
 relF     = gfd(p,'KymoRelFrac',0.25);
 baseTol  = gfd(p,'PathBaseTol',8);
 gapFill_s = gfd(p,'PathGapFill_s',10);
+endMethod = gfd(p,'KymoEndMethod','viterbi');   % 'viterbi' (end chosen over time) or 'median' (per frame + running median)
+jumpCost_s = gfd(p,'KymoJumpCost_s',5);         % viterbi: cost per px the end moves, as seconds of frames (an excursion shorter than ~2x this is not followed)
 
 trk = struct('trackId',{}, 'frames',{}, 'featIdx',{}, 'pos',{}, 'dist',{});
 X   = struct('paths',{}, 'grade',{}, 'adhTrackIds',{}, 'tipAdhPos',{}, 'tipAdhId',{}, 'kymo',{}, 'filled',{}, ...
@@ -325,6 +332,7 @@ for r = roots
     %     local evidence (at least half of the 10 px before it above threshold)
     %   beyond the reference path: only if the signal reaches its end, the
     %     reading goes on outward, stopping at a gap longer than KymoGapPx
+    scoreC = cell(1,nFr);                             % viterbi: per frame, evidence for an end at L = 1..cap px from the base
     for c = 1:nFr
         b = baseI(c); if ~isfinite(b), continue; end
         e = Ecell{c}; nE = numel(e);
@@ -349,12 +357,31 @@ for r = roots
                 if above(q) > 0, ti = q; g = 0; else, g = g + 1; if g > gapPx, break; end, end
             end
         end
-        if ti - b >= 2, Lk(c) = ti - b; end
+        if ti - b >= 2
+            Lk(c) = ti - b;
+            % evidence for an end at L: minus its distance from the end read in
+            % this frame (the per-frame rule above decides WHERE the end is; a
+            % cumulative above/below score was tried and stopped dim
+            % filopodia at their first dim stretch)
+            cap = max(iT, ti);
+            scoreC{c} = -abs((1:cap-b) - (ti-b));
+        end
     end
-    % running median over ~20 s: an excursion of the end that lasts less than
-    % ~10 s and comes back (something crossing the path, a noisy frame) is
-    % removed; growth, retraction and collapse that persist are kept
-    Lk = movmedian(Lk, max(5, 2*round(10/dt) + 1), 'omitnan');
+    if strcmpi(endMethod, 'viterbi')
+        % END CHOSEN OVER TIME (L1 total variation on the per-frame ends): the
+        % sequence of ends minimises the distance to each frame's reading plus
+        % lambda (KymoJumpCost_s in frames) per px the end moves. An excursion
+        % of n frames that comes back is not followed if n < 2*lambda (as the
+        % running median did), and an end that alternates between two places
+        % stays at the one it holds most of the time, which the running median
+        % did not do; growth and retraction that persist are followed.
+        Lk = viterbiEnd(scoreC, Lk, max(1, round(jumpCost_s/dt)));
+    else
+        % running median over ~20 s: an excursion of the end that lasts less than
+        % ~10 s and comes back (something crossing the path, a noisy frame) is
+        % removed; growth, retraction and collapse that persist are kept
+        Lk = movmedian(Lk, max(5, 2*round(10/dt) + 1), 'omitnan');
+    end
     % GAP FILLING: frames without a readable end, between two frames that have
     % one and no more than PathGapFill_s apart, get a length interpolated in
     % time (the filopodium did not vanish and come back within a few seconds).
@@ -481,6 +508,29 @@ end
 % ===================================================================
 function v = gfd(s, f, d)
 if isstruct(s) && isfield(s,f) && ~isempty(s.(f)), v = s.(f); else, v = d; end
+end
+
+function Lout = viterbiEnd(scoreC, Lin, lam)
+% Ends over time by dynamic programming. scoreC{c}(L) = evidence for an end at
+% L px in frame c (empty = no end readable: the frame keeps NaN). Maximises
+% sum_c score_c(L_c) - lam * sum |L_c - L_prev|, frames without an end skipped.
+% L1 transition: distance transform in two passes, O(M) per frame.
+Lout = nan(size(Lin));
+cs = find(~cellfun(@isempty, scoreC) & isfinite(Lin));
+if isempty(cs), return; end
+M = max(cellfun(@numel, scoreC(cs)));
+nC = numel(cs); bp = zeros(nC, M, 'uint16');
+V = inf(1, M); s1 = scoreC{cs(1)}; V(1:numel(s1)) = -s1(:)'; V(1) = inf;   % an end needs L >= 2
+for a = 2:nC
+    h = V; arg = 1:M;
+    for L = 2:M, if h(L-1) + lam < h(L), h(L) = h(L-1) + lam; arg(L) = arg(L-1); end, end
+    for L = M-1:-1:1, if h(L+1) + lam < h(L), h(L) = h(L+1) + lam; arg(L) = arg(L+1); end, end
+    g = inf(1, M); sc = scoreC{cs(a)}; g(1:numel(sc)) = -sc(:)'; g(1) = inf;
+    V = g + h; bp(a,:) = arg;
+end
+[~, L] = min(V); Lc = zeros(1, nC); Lc(nC) = L;
+for a = nC:-1:2, Lc(a-1) = bp(a, Lc(a)); end
+Lout(cs) = Lc;
 end
 
 function r = findRoot(root, c)

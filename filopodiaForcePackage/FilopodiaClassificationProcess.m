@@ -148,6 +148,7 @@ classdef FilopodiaClassificationProcess < DataProcessingProcess
             funParams.MinLinearFrac   = 0.6;    % lower: allow lateral-sweeping filopodia
             funParams.MinTrajSpread   = 3;      % px; below this = stationary (linearity n/a)
             funParams.MinTipDist      = 6;      % px
+            funParams.MinMaxLength_nm = 1000;   % nm; a filopodium must reach this length at least once, else it is dropped (0 = off)
             % --- shaft assignment & joint assembly ---
             funParams.ShaftBand       = 4;      % px
             funParams.WShaft          = 0.0;

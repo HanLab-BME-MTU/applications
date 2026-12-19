@@ -170,10 +170,11 @@ end
 linFrac   = getfielddef(p,'MinLinearFrac',0.85);
 minSpread = getfielddef(p,'MinTrajSpread',3);
 minTipDist= getfielddef(p,'MinTipDist',6);
-tipEligible = false(1,nTr);
+tipEligible = false(1,nTr); nShortLife = 0; nNearBody = 0;
 for i = 1:nTr
     tr = adhesionTracks(i);
-    if numel(tr.frames)<minLife || max(tr.dist)<minTipDist, continue; end
+    if numel(tr.frames)<minLife, nShortLife = nShortLife + 1; continue; end
+    if max(tr.dist)<minTipDist, nNearBody = nNearBody + 1; continue; end
     P2 = tr.pos-mean(tr.pos,1);
     ev = sort(eig((P2'*P2)/max(1,size(P2,1)-1)),'descend');
     % (the straight-trajectory test is for punctum tips; a path-source tip is
@@ -184,6 +185,8 @@ for i = 1:nTr
 end
 tipIdx = find(tipEligible);
 tipTracks = adhesionTracks(tipIdx);
+fprintf('Tip eligibility: %d of %d tracks; %d shorter than %d frames, %d never farther than %g px from the cell (MinTipDist)\n', ...
+    numel(tipIdx), nTr, nShortLife, minLife, nNearBody, minTipDist);
 
 %% adhesionInfo coverage (P2 may cover fewer frames than the movie)
 nAdhF = numel(shaftSrc);
@@ -535,6 +538,16 @@ filopodia = struct('tipTrackId',{},'frames',{},'tipPos',{},'basePos',{}, ...
     'pathSrc',{},'pathWin',{},'pathChain',{},'pathFromDup',{});
 progressText(0,'Pass B: assembling','Filopodia P4 pass B');
 accIdx = find(keep & mergedInto==0);
+% A filopodium must reach MinMaxLength_nm at least once in its life. Shorter
+% ones (mostly a few px at the cell edge, with no filopodium visible along
+% the path in a sample of 30 on KO-Soft 5 and WT-Soft 5, 2026-12-19) are
+% dropped from the output and so from all quantification.
+minMaxL = getfielddef(p,'MinMaxLength_nm',1000);
+if minMaxL > 0
+    maxLnm = cellfun(@(x) max([x(:); 0]), L(accIdx))*pix;
+    nShort = nnz(maxLnm < minMaxL); accIdx = accIdx(maxLnm >= minMaxL);
+    fprintf('Min length: %d filopodia never reached %g nm and were dropped (MinMaxLength_nm).\n', nShort, minMaxL);
+end
 for ff = 1:numel(accIdx)
     f = accIdx(ff);
     globalIdx = tipIdx(f);
