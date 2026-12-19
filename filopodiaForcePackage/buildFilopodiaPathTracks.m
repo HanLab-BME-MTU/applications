@@ -69,7 +69,8 @@ baseTol  = gfd(p,'PathBaseTol',8);
 gapFill_s = gfd(p,'PathGapFill_s',10);
 
 trk = struct('trackId',{}, 'frames',{}, 'featIdx',{}, 'pos',{}, 'dist',{});
-X   = struct('paths',{}, 'grade',{}, 'adhTrackIds',{}, 'tipAdhPos',{}, 'tipAdhId',{}, 'kymo',{}, 'filled',{});
+X   = struct('paths',{}, 'grade',{}, 'adhTrackIds',{}, 'tipAdhPos',{}, 'tipAdhId',{}, 'kymo',{}, 'filled',{}, ...
+             'src',{}, 'pathWin',{}, 'pathChain',{}, 'fromDup',{});
 shaftSrc = cell(1,nF);
 for t = 1:nF, shaftSrc{t} = struct('pos',{}, 'dist',{}); end
 
@@ -107,7 +108,7 @@ for k = 1:nW
 end
 
 % ---- 2. link windows by path overlap
-cWin = {}; cDet = {}; lastWin = zeros(0,1); nC = 0;
+cWin = {}; cDet = {}; cOrig = {}; lastWin = zeros(0,1); nC = 0;
 for k = 1:nW
     nb = numel(segP{k}); if nb == 0, continue; end
     act = find(lastWin < k & k - lastWin <= gapW + 1);
@@ -138,8 +139,8 @@ for k = 1:nW
     end
     for b = 1:nb
         c = assigned(b);
-        if c == 0, nC = nC + 1; c = nC; cWin{c} = []; cDet{c} = []; end %#ok<AGROW>
-        cWin{c}(end+1) = k; cDet{c}(end+1) = b; lastWin(c,1) = k;
+        if c == 0, nC = nC + 1; c = nC; cWin{c} = []; cDet{c} = []; cOrig{c} = []; end %#ok<AGROW>
+        cWin{c}(end+1) = k; cDet{c}(end+1) = b; cOrig{c}(end+1) = c; lastWin(c,1) = k;
     end
 end
 fprintf('  linked into %d chains by path overlap\n', nC);
@@ -192,7 +193,7 @@ if nP3 > 0
             if cWin{r2}(1) <= cWin{r1}(end) || cWin{r2}(1) - cWin{r1}(end) > glueGap + 1, continue; end   % must follow in time
             P1 = segP{cWin{r1}(end)}{cDet{r1}(end)}; P2 = segP{cWin{r2}(1)}{cDet{r2}(1)};
             if hypot(P1(1,1)-P2(1,1), P1(1,2)-P2(1,2)) > 2*linkBase, continue; end
-            cWin{r1} = [cWin{r1}, cWin{r2}]; cDet{r1} = [cDet{r1}, cDet{r2}];
+            cWin{r1} = [cWin{r1}, cWin{r2}]; cDet{r1} = [cDet{r1}, cDet{r2}]; cOrig{r1} = [cOrig{r1}, cOrig{r2}]; cOrig{r2} = [];
             cWin{r2} = []; cDet{r2} = []; root(r2) = r1; nGlue = nGlue + 1;
         end
     end
@@ -242,6 +243,19 @@ for r = roots
     nOffBase = nOffBase + (numel(wins) - numel(good));
     segOf = zeros(1,nFr);
     for c = 1:nFr, [~, kq] = min(abs(wins(good) - winOf(frames(c)))); segOf(c) = good(kq); end
+    % DIAGNOSTIC: where the path read in each frame comes from
+    %   src 1 = the frame's own window path, 2 = own window was rooted elsewhere
+    %   (read along a neighbour window's path), 3 = no detection in this
+    %   window (extension before/after, or a gap between linked windows)
+    %   pathWin = window whose path was read; pathChain = chain (before glue)
+    %   that window path came from
+    orig = cOrig{r}(o);
+    src = zeros(1,nFr);
+    for c = 1:nFr
+        qw = find(wins == winOf(frames(c)), 1);
+        if isempty(qw), src(c) = 3; elseif segOf(c) == qw, src(c) = 1; else, src(c) = 2; end
+    end
+    pathWin = wins(segOf); pathChain = orig(segOf);
     Qs = cell(1,numel(wins)); iRT = zeros(1,numel(wins));
     Ecell = cell(1,nFr); inBcell = cell(1,nFr);
     bgAll = [];
@@ -399,6 +413,8 @@ for r = roots
     X(i).adhTrackIds = arrayfun(@(q) p3(q).trackId, ids);
     X(i).tipAdhPos = tipAdhPos(cols,:); X(i).tipAdhId = tipAdhId(cols); X(i).kymo = K;
     X(i).filled = filled(cols);
+    X(i).src = src(cols); X(i).pathWin = pathWin(cols); X(i).pathChain = pathChain(cols);
+    X(i).fromDup = false(1,n);
 end
 
 % ---- duplicates: two paths that follow the same filopodium over the same
@@ -407,7 +423,7 @@ end
 % within 5 px of A's path. They become ONE filopodium: A keeps its frames and
 % takes B's frames where it has none (only if B is rooted at A's base, so the
 % base cannot hop); A's punctum tracks and B's are pooled.
-nDup = 0;
+nDup = 0; nDupLost = 0; nDupLostFr = 0;   % DIAGNOSTIC: duplicates removed without passing their own frames on
 if numel(trk) > 1
     nfr = arrayfun(@(q) numel(q.frames), trk); [~, ordT] = sort(nfr, 'descend');
     alive = true(1, numel(trk));
@@ -425,6 +441,9 @@ if numel(trk) > 1
             if nOn/numel(com) < 0.5, continue; end
             baseA = X(A).paths{ja(1)}(end,:); baseB = X(B).paths{jb(1)}(end,:);
             [newF, jn] = setdiff(trk(B).frames, trk(A).frames);
+            if ~isempty(newF) && hypot(baseA(1)-baseB(1), baseA(2)-baseB(2)) > 2*baseTol
+                nDupLost = nDupLost + 1; nDupLostFr = nDupLostFr + numel(newF);
+            end
             if ~isempty(newF) && hypot(baseA(1)-baseB(1), baseA(2)-baseB(2)) <= 2*baseTol
                 fAll = [trk(A).frames(:)', newF(:)']; [fAll, so] = sort(fAll);
                 pp = [trk(A).pos; trk(B).pos(jn,:)];          trk(A).pos = pp(so,:);
@@ -433,6 +452,10 @@ if numel(trk) > 1
                 ta = [X(A).tipAdhPos; X(B).tipAdhPos(jn,:)];   X(A).tipAdhPos = ta(so,:);
                 ti = [X(A).tipAdhId(:)', X(B).tipAdhId(jn)];   X(A).tipAdhId = ti(so);
                 fl = [X(A).filled(:)', X(B).filled(jn)];       X(A).filled = fl(so);
+                sr = [X(A).src(:)', X(B).src(jn)];             X(A).src = sr(so);
+                pw = [X(A).pathWin(:)', X(B).pathWin(jn)];     X(A).pathWin = pw(so);
+                pc = [X(A).pathChain(:)', X(B).pathChain(jn)]; X(A).pathChain = pc(so);
+                fd = [X(A).fromDup(:)', true(1,numel(jn))];    X(A).fromDup = fd(so);
                 trk(A).frames = fAll; trk(A).featIdx = zeros(1, numel(fAll));
             end
             X(A).adhTrackIds = unique([X(A).adhTrackIds(:)', X(B).adhTrackIds(:)']);
@@ -446,7 +469,7 @@ if numel(trk) > 1
 end
 fprintf('  %d filopodia read frame by frame: %d grade A (with P3 punctum track), %d grade B (ridge only); %d of %d P3 tracks attached\n', ...
     numel(trk), nA, nB, numel([att{:}]), nP3);
-fprintf('  duplicates joined: %d (same filopodium followed twice)\n', nDup);
+fprintf('  duplicates joined: %d (same filopodium followed twice); %d of them removed with %d frames of their own not passed on (base too far)\n', nDup, nDupLost, nDupLostFr);
 fprintf('  not read: %d paths without signal in any frame, %d paths too short to sample\n', nNoSignal, nNoPath);
 fprintf('  one base per filopodium: %d window paths rooted elsewhere were replaced by a neighbouring window''s path\n', nOffBase);
 if ~isempty(trk)

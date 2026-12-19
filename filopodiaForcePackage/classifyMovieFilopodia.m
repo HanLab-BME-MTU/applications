@@ -531,7 +531,8 @@ roleByTrack = repmat({'background'},1,nTr);
 filopodia = struct('tipTrackId',{},'frames',{},'tipPos',{},'basePos',{}, ...
     'L',{},'L_nm',{},'velocity_nmps',{},'lifetime',{},'ang',{}, ...
     'shaftPath',{},'shaftMode',{},'mergedTrackIds',{},'shaftSupport',{},'kymo',{}, ...
-    'grade',{},'tipAdhPos',{},'tipAdhTrackId',{},'adhTrackIds',{});
+    'grade',{},'tipAdhPos',{},'tipAdhTrackId',{},'adhTrackIds',{}, ...
+    'pathSrc',{},'pathWin',{},'pathChain',{},'pathFromDup',{});
 progressText(0,'Pass B: assembling','Filopodia P4 pass B');
 accIdx = find(keep & mergedInto==0);
 for ff = 1:numel(accIdx)
@@ -562,6 +563,9 @@ for ff = 1:numel(accIdx)
         g = tipIdx(f); okSel = okC{f};
         filopodia(n).grade = pathX(g).grade; filopodia(n).adhTrackIds = pathX(g).adhTrackIds;
         filopodia(n).tipAdhPos = pathX(g).tipAdhPos(okSel,:); filopodia(n).tipAdhTrackId = pathX(g).tipAdhId(okSel);
+        % DIAGNOSTIC: origin of the path read in each frame (buildFilopodiaPathTracks)
+        filopodia(n).pathSrc = pathX(g).src(okSel); filopodia(n).pathWin = pathX(g).pathWin(okSel);
+        filopodia(n).pathChain = pathX(g).pathChain(okSel); filopodia(n).pathFromDup = pathX(g).fromDup(okSel);
     end
     for j = 1:numel(fr{f})
         t = fr{f}(j); P = pth{f}{j}; x0 = tipP{f}(j,1); y0 = tipP{f}(j,2);
