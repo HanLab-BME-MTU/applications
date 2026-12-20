@@ -91,10 +91,20 @@ for j=1:myMesh.numNodes
         basisClass(newClNo).numNeigh =length(myMesh.neigh(j).cand);
         basisClass(newClNo).neighPos =myMesh.neigh(j).pos-repmat(myMesh.p(j,:),basisClass(newClNo).numNeigh,1);
         
-        % Make its own Delaunay-Triangulation, that is super fast:
-        % Put all the points together:
+        % Triangulate the support with the triangles of the global mesh
+        % that contain the center node (a fan around the center). A new
+        % Delaunay triangulation of center + neighbors is ambiguous on a
+        % square lattice: it can return triangles that do not contain the
+        % center (e.g. (-h,-h),(-h,0),(0,-h)). The basis then has volume
+        % 2/3*h^2 instead of h^2, the bases do not sum to 1 (holes with
+        % no force), and every traction comes out ~1.5x too large.
+        % SH/Claude 2026-12-20.
         allPts   = vertcat(vertcat(basisClass(newClNo).centerPos,basisClass(newClNo).neighPos));
-        dtBaseSup= DelaunayTri(allPts(:,1),allPts(:,2));
+        triGlob  = t(any(t==j,2),:);
+        locId    = zeros(1,max(triGlob(:)));
+        locId([j myMesh.neigh(j).cand]) = 1:(1+numel(myMesh.neigh(j).cand));
+        dtBaseSup= triangulation(locId(triGlob),allPts(:,1),allPts(:,2));
+        assert(all(any(dtBaseSup.ConnectivityList==1,2)), 'basis support triangle without the center node');
         
         % The two basis functions are one at the center, zero otherwise.
         % They are a combination of the two column vectors:
@@ -214,11 +224,20 @@ if doPlot==1
     end
 end
 
-function vOut=nan2zeroTriScatteredInterp(x,y,dtIn,vIn,method)
-    F=TriScatteredInterp(dtIn,vIn,method);
-    vOut=F(x,y);
-    checkVec=isnan(vOut);
-    vOut(checkVec)=0;
+function vOut=nan2zeroTriScatteredInterp(x,y,dtIn,vIn,~)
+    % piecewise-linear interpolation on the given triangulation (no
+    % re-triangulation); zero outside the support
+    sz=size(x);
+    q=[x(:) y(:)];
+    ti=pointLocation(dtIn,q);
+    vOut=zeros(size(ti));
+    in=~isnan(ti);
+    if any(in)
+        B=cartesianToBarycentric(dtIn,ti(in),q(in,:));
+        C=dtIn.ConnectivityList(ti(in),:);
+        vOut(in)=sum(B.*reshape(vIn(C),[],3),2);
+    end
+    vOut=reshape(vOut,sz);
 end
 
 end

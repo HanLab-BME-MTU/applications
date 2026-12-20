@@ -24,10 +24,24 @@ imgCols = ip.Results.imgCols;
 thickness = ip.Results.thickness;    
 v = ip.Results.PoissonRatio;
 
+% Tables built before 2026-12-20 hold basis solutions of the flawed basis
+% support (volume 2/3*h^2, see createMeshAndBasisFastBEM). They are never
+% used: tables live in the subfolder basisClass_v2 next to the given path,
+% and only entries marked basisVersion 2 are accepted. SH/Claude 2026-12-20.
+[tblDir,tblName,tblExt] = fileparts(basisClassTblPath);
+[~,tblDirName] = fileparts(tblDir);
+if ~strcmp(tblDirName,'basisClass_v2')
+    tblDir = fullfile(tblDir,'basisClass_v2');
+end
+if ~exist(tblDir,'dir') && ~isempty(tblDir), mkdir(tblDir); end
+basisClassTblPath = fullfile(tblDir,[tblName tblExt]);
 % try to load the lookup table:
 try
     basisClassTblData=load(basisClassTblPath);
     basisClassTbl=basisClassTblData.basisClassTbl;
+    if ~isfield(basisClassTbl,'basisVersion') || any(cellfun(@(q) ~isequal(q,2), {basisClassTbl.basisVersion}))
+        error('calcFwdMapFastBEM:oldTable','%s is not a basisVersion 2 table',basisClassTblPath);
+    end
     addAtLeastOneToTbl=0;
 catch ME
     basisClassTbl=struct([]) ;
@@ -291,6 +305,7 @@ for class=1:numClass
                 basisClassTbl(numClassTbl+1).neighPos   = currBasisClass.neighPos;
                 basisClassTbl(numClassTbl+1).dtBaseSup  = currBasisClass.dtBaseSup;
                 basisClassTbl(numClassTbl+1).unitVolume = currBasisClass.unitVolume;
+                basisClassTbl(numClassTbl+1).basisVersion = 2;
             end
             % enter the basis solutions:
             % Scale the basis solution with the right Youngs modulus. This
