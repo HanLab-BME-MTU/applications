@@ -270,9 +270,21 @@ if min(min(maskArray(:,:,1))) == 0
     end        
 else
     displField=displFieldProc.loadChannelOutput;
-    iSDCProc =movieData.getProcessIndex('StageDriftCorrectionProcess',1,1);     
-    if ~isempty(iSDCProc)
-        SDCProc=movieData.processes_{iSDCProc};
+    % Use the TFM package's own stage drift correction. Asking the user
+    % (getProcessIndex(...,1,1)) hangs batch runs when the movie has more
+    % than one StageDriftCorrectionProcess (e.g. one from another package).
+    iTFMPack = movieData.getPackageIndex('TFMPackage');
+    SDCProc = [];
+    if ~isempty(iTFMPack)
+        SDCProc = movieData.packages_{iTFMPack}.processes_{1};
+    end
+    if isempty(SDCProc)
+        iSDCProc = movieData.getProcessIndex('StageDriftCorrectionProcess',1,0);
+        if ~isempty(iSDCProc), SDCProc = movieData.processes_{iSDCProc}; end
+    end
+    if ~isempty(SDCProc)
+        iStep2Proc = movieData.getProcessIndex('DisplacementFieldCalculationProcess',1,0);
+        pDisp = parseProcessParams(movieData.processes_{iStep2Proc},paramsIn);
         if ~SDCProc.checkChannelOutput(pDisp.ChannelIndex)
             error(['The channel must have been corrected ! ' ...
                 'Please apply stage drift correction to all needed channels before '...
