@@ -676,7 +676,14 @@ if p.fillVectors && ~useGrid
 end
 % 3D spatiotemporal filtering: uses spatial + temporal neighbors jointly
 % for more robust outlier detection and gap-closing across the time-lapse.
-if nFrames > 1 && ~displParams.useGrid
+% filterDisplacementField3D was written together with this call (2026-05)
+% but never committed; skip with a warning until it is restored.
+has3D = exist('filterDisplacementField3D','file') == 2;
+if nFrames > 1 && ~displParams.useGrid && ~has3D
+    warning('correctMovieDisplacementField:no3DFilter', ...
+        'filterDisplacementField3D not found on the path: 3D spatiotemporal filter skipped.');
+end
+if nFrames > 1 && ~displParams.useGrid && has3D
     disp('Running 3D spatiotemporal filter...')
     displField = filterDisplacementField3D(displField, ...
         'spatialRadius',    neighborhood_distance(1), ...
