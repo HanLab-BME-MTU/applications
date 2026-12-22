@@ -738,6 +738,10 @@ avgMinS    = locAvgMinS(1); %Note: this is not global 'minS'. It is the
 maxINorm = norm(maxI-zeroI);
 if size(locMaxI,1) == 1
     sigtVal = [maxS 0 maxS];
+    % With a single local maximum it is also the only generous candidate.
+    % (These outputs were left unassigned here, which errored in the caller.)
+    locMaxI_moreGenerous = locMaxI;
+    sigVal_moreGen = locMaxS;
     if maxI(1) < m/4 || maxI(1) > 3*m/4 || ...
             maxI(2) < n/4 || maxI(2) > 3*n/4
         pass = 0;
