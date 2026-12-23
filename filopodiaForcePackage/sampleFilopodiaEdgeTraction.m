@@ -68,7 +68,9 @@ for f = 1:numel(filopodia)
 end
 
 progressText(0,'Edge traction','Filopodia P5 edge traction');
+[~, anaWin] = applyFilopodiaAnalysisWindow(movieData, []);
 for t = 1:nF
+    if ~anaWin.frames(t), continue; end
     if isempty(forceField) || numel(forceField)<t || isempty(forceField(t).pos), continue; end
     fn = fullfile(segOutDir, sprintf('filoSeg_frame_%04d.mat', t));
     if exist(fn,'file')~=2, continue; end
@@ -78,6 +80,7 @@ for t = 1:nF
     dIn = double(bwdist(~body));                 % depth inside the cell (px)
     [gx,gy] = gradient(dIn);                     % [d/dx, d/dy]; points inward
     band = body & dIn <= bandPx;
+    if ~isempty(anaWin.region) && isequal(size(anaWin.region), size(body)), band = band & anaWin.region; end
     edge.bandArea_um2(t) = nnz(band)*(pix/1000)^2;
 
     P = double(forceField(t).pos); V = double(forceField(t).vec);
@@ -156,7 +159,7 @@ m = @(v) mean(v(isfinite(v)));
 edge.summary = struct('magMean',m(edge.magMean),'magMedian',m(edge.magMedian), ...
     'normalMean',m(edge.normalMean),'tangAbsMean',m(edge.tangAbsMean), ...
     'interiorMagMean',m(edge.interiorMagMean),'filoZoneMagMean',m(edge.filoZoneMagMean), ...
-    'nNodesMean',mean(edge.nNodes),'nFramesUsed',nnz(isfinite(edge.magMean)));
+    'nNodesMean',mean(edge.nNodes(isfinite(edge.magMean))),'nFramesUsed',nnz(isfinite(edge.magMean)));
 edge.summary.bgMagMean = m(edge.bgMagMean);
 edge.summary.bgMag95   = m(edge.bgMag95);
 edge.summary.snrEdge   = edge.summary.magMean / edge.summary.bgMagMean;

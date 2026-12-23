@@ -30,6 +30,8 @@ clsFile = clsProc.outFilePaths_{1,iChan};
 if isempty(clsFile)||exist(clsFile,'file')~=2, clsFile = fullfile(clsProc.funParams_.OutputDirectory,'filoClassification.mat'); end
 Scls = load(clsFile, 'filopodia');
 filopodia = Scls.filopodia;
+% same analysis frames / region as P5
+[filopodia, anaWin] = applyFilopodiaAnalysisWindow(movieData, filopodia);
 
 haveSmp = ~isempty(iSmp);
 filoSamples = [];
@@ -129,6 +131,7 @@ stats.pooled    = pooled;
 stats.corr      = corrStats;
 stats.nFilopodia= numel(F);
 stats.movieName = movieData.movieDataFileName_;
+stats.analysisWindow = struct('frames', anaWin.framesSpec, 'regionMask', anaWin.regionPath);
 
 %% length-normalized shaft profiles (per-filopodium time-average), aggregated over the movie
 normProf = struct('sN',[],'force',[],'forceAxial',[],'talin',[], ...

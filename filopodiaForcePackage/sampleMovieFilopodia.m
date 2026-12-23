@@ -28,6 +28,8 @@ clsFile = clsProc.outFilePaths_{1,iChan};
 if isempty(clsFile)||exist(clsFile,'file')~=2, clsFile = fullfile(clsProc.funParams_.OutputDirectory,'filoClassification.mat'); end
 Scls = load(clsFile, 'filopodia', 'roleByTrack');
 filopodia = Scls.filopodia;
+% analysis frames / region (P5 params AnalysisFrames, AnalysisRegionMask)
+[filopodia, anaWin] = applyFilopodiaAnalysisWindow(movieData, filopodia);
 
 % traction source: TFMPackage ForceFieldCalculationProcess
 forceField = loadForceField(movieData, p);
@@ -166,7 +168,8 @@ states = [];
 if getfielddef(p,'DoStates',true)
     states = analyzeFilopodiaStates(movieData, filoSamples, filopodia, forceField, iChan, p);
 end
-save(outFile, 'filoSamples', 'edgeTraction', 'kinetics', 'states', '-v7.3');
+analysisWindow = struct('frames', anaWin.framesSpec, 'regionMask', anaWin.regionPath, 'nFilopodia', numel(filopodia));
+save(outFile, 'filoSamples', 'edgeTraction', 'kinetics', 'states', 'analysisWindow', '-v7.3');
 end
 
 % ===================================================================

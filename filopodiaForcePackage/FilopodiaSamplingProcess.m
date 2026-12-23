@@ -91,6 +91,8 @@ classdef FilopodiaSamplingProcess < DataProcessingProcess
             funParams.DoKinetics           = true;
             funParams.MinKineticsLifetime  = 15;    % frames (legacy; used only if MinKineticsLifetime_s is empty)
             funParams.MinKineticsLifetime_s = 40;   % seconds (>= 10 frames always)
+            funParams.AnalysisFrames       = [];    % frames to analyze (e.g. 1:36); [] = all. P5 and P6 both use it
+            funParams.AnalysisRegionMask   = '';    % mask image path (nonzero = analyze); filopodia kept by median base position
             funParams.KineticsMaxDt_s      = 4;     % s; skip kinetics for movies sampled slower than this
             funParams.KineticsMaxLag       = 10;    % frames; talin-force cross-correlation
         end

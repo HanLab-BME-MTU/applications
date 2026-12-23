@@ -65,7 +65,9 @@ phiPlus = nan(nObs,1); phiMinus = nan(nObs,1); locF = nan(nObs,1); locI = nan(nO
 bg = nan(1,nF); cm = nan(1,nF);
 
 progressText(0,'Filopodia states','Filopodia P5 states');
+[~, anaWin] = applyFilopodiaAnalysisWindow(movieData, []);
 for s = 1:nF
+    if ~anaWin.frames(s), continue; end
     fn = fullfile(segOutDir, sprintf('filoSeg_frame_%04d.mat', s));
     if exist(fn,'file') ~= 2, continue; end
     S = load(fn,'bodyMask'); body = logical(S.bodyMask);
