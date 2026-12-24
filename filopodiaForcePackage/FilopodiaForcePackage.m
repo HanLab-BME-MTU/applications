@@ -8,6 +8,7 @@ classdef FilopodiaForcePackage < Package
     %   4 FilopodiaClassificationProcess tip/base/shaft labeling + filopodium assembly
     %   5 FilopodiaSamplingProcess      force (ForceFieldCalculationProcess) + talin
     %   6 FilopodiaStatisticsProcess    population statistics & correlations
+    %   7 FilopodiaCellMotionProcess    cell area / edge velocity, global contraction flag
     %
     % Traction is read from an existing TFMPackage on the same MovieData.
     % Sangyoon J. Han / 2026
@@ -56,19 +57,21 @@ classdef FilopodiaForcePackage < Package
                 'FilopodiaTrackingProcess', ...
                 'FilopodiaClassificationProcess', ...
                 'FilopodiaSamplingProcess', ...
-                'FilopodiaStatisticsProcess'};
+                'FilopodiaStatisticsProcess', ...
+                'FilopodiaCellMotionProcess'};
             if nargin == 0, index = 1:numel(procContrs); end
             classes = procContrs(index);
         end
 
         function m = getDependencyMatrix(i, j)
-            %    1 2 3 4 5 6  {Processes}
-            m = [0 0 0 0 0 0;   % 1 Segmentation
-                 1 0 0 0 0 0;   % 2 Detection
-                 0 1 0 0 0 0;   % 3 Tracking
-                 0 0 1 0 0 0;   % 4 Classification
-                 0 0 0 1 0 0;   % 5 Sampling (TFM force is cross-package)
-                 0 0 0 1 1 0];  % 6 Statistics (uses Classification P4 + Sampling P5)
+            %    1 2 3 4 5 6 7  {Processes}
+            m = [0 0 0 0 0 0 0;   % 1 Segmentation
+                 1 0 0 0 0 0 0;   % 2 Detection
+                 0 1 0 0 0 0 0;   % 3 Tracking
+                 0 0 1 0 0 0 0;   % 4 Classification
+                 0 0 0 1 0 0 0;   % 5 Sampling (TFM force is cross-package)
+                 0 0 0 1 1 0 0;   % 6 Statistics (uses Classification P4 + Sampling P5)
+                 1 0 0 0 0 0 0];  % 7 Cell motion (P1 body masks)
             if nargin < 2, j = 1:size(m, 2); end
             if nargin < 1, i = 1:size(m, 1); end
             m = m(i, j);
@@ -81,7 +84,8 @@ classdef FilopodiaForcePackage < Package
                 @(x,y) FilopodiaTrackingProcess(x, y, FilopodiaForcePackage.getDefaultTrackingParams(x, y)), ...
                 @(x,y) FilopodiaClassificationProcess(x, y, FilopodiaForcePackage.getDefaultClassificationParams(x, y)), ...
                 @(x,y) FilopodiaSamplingProcess(x, y, FilopodiaForcePackage.getDefaultSamplingParams(x, y)), ...
-                @(x,y) FilopodiaStatisticsProcess(x, y, FilopodiaForcePackage.getDefaultStatsParams(x, y))};
+                @(x,y) FilopodiaStatisticsProcess(x, y, FilopodiaForcePackage.getDefaultStatsParams(x, y)), ...
+                @(x,y) FilopodiaCellMotionProcess(x, y, FilopodiaCellMotionProcess.getDefaultParams(x, y))};
             if nargin == 0, index = 1:numel(procContrs); end
             procConstr = procContrs(index);
         end

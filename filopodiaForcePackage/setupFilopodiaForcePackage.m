@@ -36,6 +36,7 @@ procMap = {
     'FilopodiaClassificationProcess', 'FilopodiaClassification';
     'FilopodiaSamplingProcess',       'FilopodiaSampling';
     'FilopodiaStatisticsProcess',     'FilopodiaStatistics';
+    'FilopodiaCellMotionProcess',     'FilopodiaCellMotion';
 };
 
 % correct OutputDirectory and fill any newly added default fields for every
@@ -80,7 +81,8 @@ for i = 1:numel(MD.processes_)
         'FilopodiaTrackingProcess',       'filoTracks.mat', ...
         'FilopodiaClassificationProcess', 'filoClassification.mat', ...
         'FilopodiaSamplingProcess',       'filoSamples.mat', ...
-        'FilopodiaStatisticsProcess',     'filoStats.mat');
+        'FilopodiaStatisticsProcess',     'filoStats.mat', ...
+        'FilopodiaCellMotionProcess',     'cellMotion.mat');
     cls = class(proc);
     if isfield(outFileMap, cls) && ~isempty(outFileMap.(cls))
         outFile = fullfile(proc.funParams_.OutputDirectory, outFileMap.(cls));
@@ -110,6 +112,9 @@ end
 % --- wire MD processes into package slots ---
 % pkg.processes_ starts as {[] [] [] [] [] []}; fill slots from MD.processes_
 classNames = pkg.getProcessClassNames();
+% packages saved before a slot was added have a shorter processes_; Package
+% sanityCheck pads it (later checks may still throw, which is fine here)
+if numel(pkg.processes_) < numel(classNames), try, pkg.sanityCheck; catch, end, end
 for i = 1:numel(MD.processes_)
     proc = MD.processes_{i};
     if isempty(proc), continue; end

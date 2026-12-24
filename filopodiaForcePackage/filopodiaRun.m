@@ -10,7 +10,7 @@ function [] = filopodiaRun(MDPath, processesToRun, forceRun, iChanTal)
 %
 % processesToRun indexes the package slots 1..6:
 %   1 Segmentation  2 Detection  3 Tracking
-%   4 Classification 5 Sampling  6 Statistics
+%   4 Classification 5 Sampling  6 Statistics  7 Cell motion
 % Sangyoon J. Han / 2026
 
 %% set up
@@ -113,6 +113,15 @@ if isempty(MD.getProcessIndex('FilopodiaStatisticsProcess',1,0))
     pp = pr.funParams_;
     pp.ChannelIndex=iChanTal; pp.MinLifetimeForStats=3; pp.MakeFigures=true;
     pp.OutputDirectory=fullfile(MD.outputDirectory_,'FilopodiaForcePackage','FilopodiaStatistics');
+    pr.setPara(pp);
+end
+
+% ---- P7 ----
+if isempty(MD.getProcessIndex('FilopodiaCellMotionProcess',1,0))
+    MD.addProcess(FilopodiaCellMotionProcess(MD));
+    pr = MD.processes_{MD.getProcessIndex('FilopodiaCellMotionProcess',1,0)};
+    pp = pr.funParams_; pp.ChannelIndex=iChanTal;
+    pp.OutputDirectory=fullfile(MD.outputDirectory_,'FilopodiaForcePackage','FilopodiaCellMotion');
     pr.setPara(pp);
 end
 
