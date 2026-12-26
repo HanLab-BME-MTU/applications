@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>TFM3D</title>
+<style>
+:root{color-scheme:dark;--bg:#11161c;--panel:#1a2129;--line:#303a45;--ink:#eef2f6;--dim:#a3afbb;--acc:#338ced}
+*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;height:100vh;display:grid;grid-template-columns:minmax(0,1fr) 290px;background:var(--bg);color:var(--ink);font:13px/1.45 system-ui,sans-serif}
+#stage{position:relative;min-height:0}#view{position:absolute;inset:0}#view canvas{display:block}
+#leg{position:absolute;left:16px;bottom:16px;width:240px;padding:10px 12px;background:#1a2129e6;border-radius:6px}#bar{height:10px;border-radius:2px;margin:6px 0 3px}.lab{display:flex;justify-content:space-between;color:var(--dim)}
+aside{background:var(--panel);padding:16px;overflow:auto}h1{font-size:15px;margin:0 0 12px;font-weight:600;overflow-wrap:anywhere}h2{font-size:13px;font-weight:600;margin:18px 0 6px}
+label{display:flex;align-items:center;gap:8px;min-height:26px}label.r{display:grid;grid-template-columns:104px 1fr 32px}label.r output{text-align:right;color:var(--dim)}input[type=range]{width:100%;accent-color:var(--acc)}input[type=checkbox]{accent-color:var(--acc)}
+select,button{background:#252e38;color:var(--ink);border:1px solid var(--line);border-radius:5px;padding:5px 9px;font:inherit}select{width:100%}button:hover{background:#303b47}:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+.row{display:flex;gap:6px;flex-wrap:wrap}.sw{width:10px;height:10px;border-radius:50%;flex:none}.note{color:var(--dim);margin:0 0 4px 44px;font-size:12px}
+table{width:100%;border-collapse:collapse}td{padding:2px 0}td:last-child{text-align:right;font-variant-numeric:tabular-nums}td:first-child{color:var(--dim)}
+#tip{position:fixed;pointer-events:none;white-space:pre;background:#0c1014f0;padding:7px 9px;border-radius:5px;font-size:12px}
+@media(max-width:720px){body{grid-template-columns:1fr;grid-template-rows:55vh 1fr;height:auto}#stage{height:55vh}}
+</style></head><body>
+<div id="stage"><div id="view"></div><div id="leg"><div id="legName"></div><div id="bar"></div><div class="lab"><span id="l0"></span><span id="l1"></span><span id="l2"></span></div></div></div>
+<aside><h1 id="title"></h1>
+<div id="timebar"><div class="row" style="align-items:center"><button id="play">Play</button><span id="time"></span></div><input id="frame" type="range" min="1" step="1" aria-label="Time point"></div>
+<h2>Gel surface</h2><select id="field" aria-label="Surface colour"></select>
+<label><input type="checkbox" data-t="surf">Show surface</label>
+<label class="r">Deformation ×<input type="range" data-r="warp" min="0" max="20" step="0.5"><output></output></label>
+<label class="r">Colour range<input type="range" data-r="range" min="0.1" max="1" step="0.05"><output></output></label>
+<h2>Vectors</h2>
+<label><input type="checkbox" data-t="arrT"><span class="sw" style="background:#fff"></span>Traction</label><p class="note" id="kT"></p>
+<label><input type="checkbox" data-t="arrU"><span class="sw" style="background:#ee7fac"></span>Surface displacement</label><p class="note" id="kU"></p>
+<label><input type="checkbox" data-t="vecB"><span class="sw" style="background:#00d3aa"></span>Measured bead displacement</label>
+<label class="r">Arrow length<input type="range" data-r="arrow" min="0.2" max="4" step="0.1"><output></output></label>
+<h2>Image volumes</h2>
+<label><input type="checkbox" data-t="beads"><span class="sw" style="background:#7cf0c5"></span>Beads</label>
+<label><input type="checkbox" data-t="ref"><span class="sw" style="background:#ff7ab0"></span>Reference beads</label>
+<label><input type="checkbox" data-t="cell"><span class="sw" style="background:#f2c14e"></span>Cell</label>
+<label class="r">Bead gain<input type="range" data-r="gain" min="0" max="3" step="0.05"><output></output></label>
+<label class="r">Cell opacity<input type="range" data-r="cgain" min="0" max="1" step="0.05"><output></output></label>
+<label class="r">Cut from top<input type="range" data-r="slice" min="0.05" max="1" step="0.01"><output></output></label>
+<label class="r">Cut from front<input type="range" data-r="sliceY" min="0" max="0.95" step="0.01"><output></output></label>
+<h2>View</h2><div class="row"><button data-v="iso">3D</button><button data-v="top">Top</button><button data-v="side">Side</button><button data-v="below">Below</button><button id="png">Save PNG</button></div>
+<h2>This time point</h2><table id="sum"></table></aside><div id="tip" hidden></div>
+<!--TFM3D_DATA-->
+<script>/*BUNDLE*/</script></body></html>
