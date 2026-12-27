@@ -34,7 +34,7 @@ p.solMethodBEM= 'QR';     % 'QR' (L2) | '1NormReg' (L1), names as in the 2D pack
 p.components  = 'xyz';    % 'xyz' | 'xy' (shear only)
 p.regMethod   = 'CV';     % 'CV' (leave beads out) | 'Lcurve' (as 2D package) | 'Bayes' | 'fixed' (regParam)
 p.regParam    = 0.1;      % um^2, for 'fixed' (traction normalised by E)
-p.gridSpacing = [];       % um, [] = mean bead distance
+p.gridSpacing = [];       % um, [] = from bead density (FastBEM: and depth)
 p.zWeight     = [];       % sigma_xy/sigma_z of the tracking noise; [] = measured at the border
 p.forceMask   = [];       % (y,x) logical image: BEM nodes only inside it (dilated), [] = everywhere
 p.forceMaskMargin = 2;    % um

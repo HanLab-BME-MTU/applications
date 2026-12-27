@@ -14,7 +14,7 @@ end
 if ~isempty(q.maskPath), m = imread(q.maskPath); p.forceMask = m(:,:,1)>0;
     assert(isequal(size(p.forceMask),MD.imSize_),'tfm3d:mask','The mask must have the size of the images.'); end
 a = zeros(1,4); P = vertcat(s.displField.pos); a([1 3]) = min(P(:,1:2)); a([2 4]) = max(P(:,1:2));
-if isempty(p.gridSpacing), p.gridSpacing = mean(arrayfun(@(f) tfm3dMeanSpacing(f.pos),s.displField)); end   % one grid for the movie
+if isempty(p.gridSpacing), p.gridSpacing = tfm3dAutoSpacing(s.displField,s.beads.surfaceZ,p); end   % one grid for the movie
 for t=1:MD.nFrames_
     r = tfm3dSolveForce(s.displField(t),s.beads.surfaceZ,p,a); [X,Y] = meshgrid(r.x,r.y);
     r.pos = [X(:) Y(:)]; r.vec = reshape(r.t,[],3);

@@ -20,13 +20,13 @@ B=[ones(nb,1) zeros(nb,2);zeros(nb,1) ones(nb,1) zeros(nb,1);zeros(nb,2) ones(nb
 if any(w==0), B=B(:,1:2); end
 A=bsxfun(@times,M,w); b=w.*d; Q=orth(bsxfun(@times,B,w)); A=A-Q*(Q'*A); b=b-Q*(Q'*b); % eliminate shift
 H=A'*A; g=A'*b; I=speye(size(H,1)); l1=strcmpi(p.solMethodBEM,'1NormReg');
-cell2=a^2/((lim(2)-lim(1))*(lim(4)-lim(3))/nb); H=H*cell2; g=g*cell2;  % L comparable with FTTC
+cell2=(lim(2)-lim(1))*(lim(4)-lim(3))/nb/a^2; H=H*cell2; g=g*cell2;  % L has the same meaning for every grid, and in FTTC
 r.lcurve=[]; L=p.regParam;
 if strcmpi(p.regMethod,'CV')
     if min(3*nn,3*nb)<=3000
         [L,r.lcurve]=bemCV(M,B,w,d,pos,lim,cell2);
-    else  % too large: L has the same meaning in both solvers, and FTTC is fast
-        q=tfm3dSolveFTTC(pos,vec,mean(depth),p,lim); L=q.L; r.lcurve=q.lcurve;
+    else  % too large: find L on a coarser grid, still with every bead at its own depth
+        q=p; q.gridSpacing=a*sqrt(1.1*nn/1000); q=tfm3dSolveBEM(pos,vec,depth,q,lim); L=q.L; r.lcurve=q.lcurve;
     end
     p.regMethod='fixed';
 end

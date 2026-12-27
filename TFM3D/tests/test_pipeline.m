@@ -9,7 +9,8 @@ C={ 'standard, FTTC',              {},                                          
     'nu = 0.5, dim beads',         {'PoissonRatio',0.5,'beadPhotons',120},         {'method','FastBEM','PoissonRatio',0.5}
     'shear only (xy)',             {},                                             {'method','FTTC','components','xy'}
     'no force at all',             {'peakShear',0,'peakNormal',0},                 {'method','FTTC'}
-    'beads down to 2 um',          {'beadLayer',2,'beadDensity',1},                {'method','FastBEM'} };
+    'beads down to 2 um',          {'beadLayer',2,'beadDensity',1},                {'method','FastBEM'}
+    'many deep beads (3 um)',      {'beadLayer',3,'beadDensity',1.8},              {'method','FastBEM'} };
 if nargin<1, which=1:size(C,1); end
 for k=which
     s=tfm3dSyntheticParams(); s.nFrames=1; a=C{k,2}; for i=1:2:numel(a), s.(a{i})=a{i+1}; end
@@ -20,6 +21,7 @@ for k=which
         C{k,1},max(sqrt(sum(d.truth.vec.^2,2))),q.rel,q.corr,q.dtma,q.bg);
     if s.peakShear==0, assert(r.summary.maxShear<60,'FAILED: traction without force');
     else, assert(q.corr(1)>0.75 && all(q.rel(1)<0.75),['FAILED: ' C{k,1}]); end
+    if k==10, assert(q.dtma(1)>0.6,'FAILED: force strongly underestimated with deep beads'); end
 end
 disp('test_pipeline: passed');
 end
