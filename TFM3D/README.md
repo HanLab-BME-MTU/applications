@@ -19,6 +19,18 @@ demo_TFM3D      % 가상 실험 → 추적 → 힘 → 정답 비교 → 3D 뷰�
 ```
 결과는 현재 폴더의 `TFM3D_demo/`에 저장된다. 필수 toolbox는 없으며, Parallel Computing Toolbox가 있으면 추적이 병렬로 돈다.
 
+## 시작 화면 (GUI)
+```matlab
+setupTFM3D
+TFM3DGUI
+```
+1. **영상 고르기**: 비드 폴더, 기준 스택, 세포 폴더(선택), 결과 폴더. 영상이 없으면 **Example data**를 누르면 가상 영상을 만들고 칸을 모두 채운다.
+2. **현미경과 젤 값 입력**: 픽셀 크기, z 간격, 영률, 푸아송비, 젤 두께.
+3. **Check images**: 파일 수와 크기를 확인하고 비드를 찾아 위·옆 모습을 보여준다. 옆 모습에서 세포가 점선(젤 표면) 위에 있어야 한다.
+4. **Run all steps**: 전체 계산 후 3D 뷰어를 연다. **Open step window**: 단계별 설정과 실행 창(`packageGUI`)을 연다.
+
+**Open project...**는 이전 `movieData.mat`를 불러온다. 다시 실행하면 설정이 바뀐 단계와 그 이후만 계산한다. 결과 폴더에 다른 영상의 프로젝트가 있으면 덮어쓰지 않고 멈춘다.
+
 ## 가상 스택으로 시험
 ```matlab
 setupTFM3D
