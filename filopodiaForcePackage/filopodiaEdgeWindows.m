@@ -117,12 +117,17 @@ nS = size(vel, 1);
 vprintf(prm.Verbose, '  protrusion sampled: %d slices\n', nS);
 
 %% 3. traction per window, 4. filopodium tag
-Ff = load(fullfile(MD.outputDirectory_, 'TFMPackage', 'forceField', 'forceField.mat'));
-if ~isfield(Ff, 'forceField')
-    iF = MD.getProcessIndex('ForceFieldCalculationProcess', 1, false);
-    Ff = load(fullfile(MD.processes_{iF}.funParams_.OutputDirectory, 'forceField.mat'));
+% No TFM (e.g. no reference image): edge kinematics and filopodium tags only,
+% traction stays NaN.
+FF = []; ffFile = fullfile(MD.outputDirectory_, 'TFMPackage', 'forceField', 'forceField.mat');
+iF = MD.getProcessIndex('ForceFieldCalculationProcess', 1, false);
+if ~exist(ffFile, 'file') && ~isempty(iF)
+    ffFile = fullfile(MD.processes_{iF}.funParams_.OutputDirectory, 'forceField.mat');
 end
-FF = Ff.forceField;
+if exist(ffFile, 'file')
+    Ff = load(ffFile); if isfield(Ff, 'forceField'), FF = Ff.forceField; end
+end
+if isempty(FF), vprintf(prm.Verbose, '  no forceField: kinematics only\n'); end
 fil = [];
 cf = fullfile(FP, 'FilopodiaClassification', 'filoClassification.mat');
 if exist(cf, 'file'), C = load(cf, 'filopodia'); fil = C.filopodia; end
@@ -131,34 +136,41 @@ nB = prm.NBands;
 trac = nan(nS, nF, nB); tracIn = trac; farMed = nan(1, nF); filoTag = false(nS, nF); borderTag = false(nS, nF);
 winProc = pkg.processes_{2};
 rFilo = prm.FiloRadius_um*1000/pix;
-for t = 1:min(nF, numel(FF))
+for t = 1:nF
     sg = load(fullfile(segDir, sprintf('filoSeg_frame_%04d.mat', t)), 'bodyMask', 'shaftMask');
     body = sg.bodyMask; [H, W] = size(body);
-    if isempty(FF(t).pos), continue; end
-    p = double(FF(t).pos); v = double(FF(t).vec); g = all(isfinite(v), 2); p = p(g,:); v = v(g,:);
-    if size(p,1) < 10, continue; end
-    Ix = scatteredInterpolant(p(:,1), p(:,2), v(:,1), 'linear', 'none');
-    Iy = scatteredInterpolant(p(:,1), p(:,2), v(:,2), 'linear', 'none');
-    [XX, YY] = meshgrid(1:W, 1:H); tx = Ix(XX, YY); ty = Iy(XX, YY);
-    % inward normal from the distance transform of the body
-    dIn = bwdist(~body); dIn = imgaussfilt(dIn, 2); [gx, gy] = gradient(dIn);
-    gn = hypot(gx, gy); gn(gn == 0) = NaN; nx = gx./gn; ny = gy./gn;
-    tMag = hypot(tx, ty); tInw = tx.*nx + ty.*ny;
-    % far background
-    dB = bwdist(body)*pix/1000;
-    nearF = imdilate(sg.shaftMask | body, strel('disk', max(1, round(1000/pix))));
-    okP = ~nearF; e = 10; okP([1:e end-e+1:end], :) = false; okP(:, [1:e end-e+1:end]) = false;
-    li = sub2ind([H W], min(max(round(p(:,2)),1),H), min(max(round(p(:,1)),1),W));
-    far = dB(li) > prm.FarDist_um & okP(li);
-    if any(far), farMed(t) = median(hypot(v(far,1), v(far,2))); end
+    hasF = t <= numel(FF) && ~isempty(FF(t).pos);
+    if hasF
+        p = double(FF(t).pos); v = double(FF(t).vec); g = all(isfinite(v), 2); p = p(g,:); v = v(g,:);
+        hasF = size(p,1) >= 10;
+    end
+    if hasF
+        Ix = scatteredInterpolant(p(:,1), p(:,2), v(:,1), 'linear', 'none');
+        Iy = scatteredInterpolant(p(:,1), p(:,2), v(:,2), 'linear', 'none');
+        [XX, YY] = meshgrid(1:W, 1:H); tx = Ix(XX, YY); ty = Iy(XX, YY);
+        % inward normal from the distance transform of the body
+        dIn = bwdist(~body); dIn = imgaussfilt(dIn, 2); [gx, gy] = gradient(dIn);
+        gn = hypot(gx, gy); gn(gn == 0) = NaN; nx = gx./gn; ny = gy./gn;
+        tMag = hypot(tx, ty); tInw = tx.*nx + ty.*ny;
+        % far background
+        dB = bwdist(body)*pix/1000;
+        nearF = imdilate(sg.shaftMask | body, strel('disk', max(1, round(1000/pix))));
+        okP = ~nearF; e = 10; okP([1:e end-e+1:end], :) = false; okP(:, [1:e end-e+1:end]) = false;
+        li = sub2ind([H W], min(max(round(p(:,2)),1),H), min(max(round(p(:,1)),1),W));
+        far = dB(li) > prm.FarDist_um & okP(li);
+        if any(far), farMed(t) = median(hypot(v(far,1), v(far,2))); end
+    end
     % windows of this frame
     try, win = winProc.loadChannelOutput(t); catch, continue; end
-    allIn = true(H, W);
-    sM = sampleImageWindows(win, tMag, allIn); sI = sampleImageWindows(win, tInw, allIn);
-    % sampleImageWindows returns nSlices x nBands
-    ns = min(nS, size(sM.avg, 1)); nb = min(nB, size(sM.avg, 2));
-    trac(1:ns, t, 1:nb) = reshape(sM.avg(1:ns, 1:nb), [ns 1 nb]);
-    tracIn(1:ns, t, 1:nb) = reshape(sI.avg(1:ns, 1:nb), [ns 1 nb]);
+    ns = min(nS, numel(win));
+    if hasF
+        allIn = true(H, W);
+        sM = sampleImageWindows(win, tMag, allIn); sI = sampleImageWindows(win, tInw, allIn);
+        % sampleImageWindows returns nSlices x nBands
+        ns = min(nS, size(sM.avg, 1)); nb = min(nB, size(sM.avg, 2));
+        trac(1:ns, t, 1:nb) = reshape(sM.avg(1:ns, 1:nb), [ns 1 nb]);
+        tracIn(1:ns, t, 1:nb) = reshape(sI.avg(1:ns, 1:nb), [ns 1 nb]);
+    end
     % filopodium bases in this frame
     B = zeros(0, 2);
     for k = 1:numel(fil)
@@ -180,7 +192,7 @@ vel(borderTag(:, 1:size(vel,2))) = NaN;
 E = struct('vel_pxpf', vel, 'vel_nmps', vel*pix/dt, 'trac', trac, 'tracIn', tracIn, ...
     'farMed', farMed, 'filoTag', filoTag, 'borderTag', borderTag, 'dt', dt, 'pix', pix, 'nFrames', nF, ...
     'windowPx', [wPx dPx], 'params', prm, 'moviePath', MD.movieDataPath_, ...
-    'created', datestr(now, 'yyyy-mm-dd HH:MM'));
+    'hasForce', ~isempty(FF), 'created', datestr(now, 'yyyy-mm-dd HH:MM'));
 save(outFile, 'E', '-v7.3');
 vprintf(prm.Verbose, '  saved %s\n', outFile);
 end
