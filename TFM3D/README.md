@@ -22,14 +22,23 @@ demo_TFM3D      % 가상 실험 → 추적 → 힘 → 정답 비교 → 3D 뷰�
 ## 시작 화면 (GUI)
 ```matlab
 setupTFM3D
-TFM3DGUI
+TFM3DGUI          % 새 영화를 만들거나 movieData.mat를 연다
+TFM3DGUI(MD)      % 이미 있는 MovieData로 시작 (movieSelectorGUI로 만든 것도 가능)
 ```
-1. **영상 고르기**: 비드 폴더, 기준 스택, 세포 폴더(선택), 결과 폴더. 영상이 없으면 **Example data**를 누르면 가상 영상을 만들고 칸을 모두 채운다.
-2. **현미경과 젤 값 입력**: 픽셀 크기, z 간격, 영률, 푸아송비, 젤 두께.
-3. **Check images**: 파일 수와 크기를 확인하고 비드를 찾아 위·옆 모습을 보여준다. 옆 모습에서 세포가 점선(젤 표면) 위에 있어야 한다.
+1. **영상**: 새 영화면 폴더를 고른다. 기존 MD면 비드 채널과 세포 채널을 고른다. 영상이 없으면 **Example data**를 누르면 가상 영상을 만들고 칸을 모두 채운다.
+2. **값**: 현미경 값은 MD에 저장된다. MD에 이미 있는 값은 잠겨 있고, 비어 있는 값만 입력한다.
+3. **Check images**: 크기를 확인하고 비드를 찾아 위·옆 모습을 보여준다. 옆 모습에서 세포가 점선(젤 표면) 위에 있어야 한다.
 4. **Run all steps**: 전체 계산 후 3D 뷰어를 연다. **Open step window**: 단계별 설정과 실행 창(`packageGUI`)을 연다.
 
-**Open project...**는 이전 `movieData.mat`를 불러온다. 다시 실행하면 설정이 바뀐 단계와 그 이후만 계산한다. 결과 폴더에 다른 영상의 프로젝트가 있으면 덮어쓰지 않고 멈춘다.
+| 창의 칸 | MD에 저장되는 곳 |
+|---|---|
+| Pixel size, Z step, Time interval | `pixelSize_`, `pixelSizeZ_`, `timeInterval_` |
+| Numerical aperture, Camera bit depth | `numAperture_`, `camBitdepth_` |
+| Bead emission | 비드 채널의 `emissionWavelength_` |
+| 비드·세포 채널, 기준 스택, 젤, 계산 방법 | `TFM3DPackage` 각 Process의 `funParams_` |
+
+NA와 비드 파장은 `Estimate from NA`로 비드 sigma의 첫 추정값을 구하는 데만 쓰고, 힘 계산에는 직접 들어가지 않는다.
+다시 실행하면 설정이 바뀐 단계와 그 이후만 계산한다. 결과 폴더에 이미 `movieData.mat`가 있으면 새 영화로 덮어쓰지 않는다.
 
 ## 가상 스택으로 시험
 ```matlab
