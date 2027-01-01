@@ -119,14 +119,10 @@ vprintf(prm.Verbose, '  protrusion sampled: %d slices\n', nS);
 %% 3. traction per window, 4. filopodium tag
 % No TFM (e.g. no reference image): edge kinematics and filopodium tags only,
 % traction stays NaN.
-FF = []; ffFile = fullfile(MD.outputDirectory_, 'TFMPackage', 'forceField', 'forceField.mat');
-iF = MD.getProcessIndex('ForceFieldCalculationProcess', 1, false);
-if ~exist(ffFile, 'file') && ~isempty(iF)
-    ffFile = fullfile(MD.processes_{iF}.funParams_.OutputDirectory, 'forceField.mat');
-end
-if exist(ffFile, 'file')
-    Ff = load(ffFile); if isfield(Ff, 'forceField'), FF = Ff.forceField; end
-end
+% Windows live on the raw talin images; traction is moved into that frame
+% (deformed configuration, per-frame SDC shift undone).
+[FF, ffInfo] = loadFilopodiaForceField(MD);
+if ~isempty(FF), vprintf(prm.Verbose, '  traction source: %s (median SDC shift %.1f px)\n', ffInfo.source, ffInfo.shiftMedian_px); end
 if isempty(FF), vprintf(prm.Verbose, '  no forceField: kinematics only\n'); end
 fil = [];
 cf = fullfile(FP, 'FilopodiaClassification', 'filoClassification.mat');

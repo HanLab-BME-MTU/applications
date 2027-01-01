@@ -32,7 +32,8 @@ filopodia = Scls.filopodia;
 [filopodia, anaWin] = applyFilopodiaAnalysisWindow(movieData, filopodia);
 
 % traction source: TFMPackage ForceFieldCalculationProcess
-forceField = loadForceField(movieData, p);
+[forceField, ffInfo] = loadFilopodiaForceField(movieData, p);   % raw-image frame (SDC shift undone)
+fprintf('  traction source: %s (median SDC shift %.1f px)\n', ffInfo.source, ffInfo.shiftMedian_px);
 
 %% I/O
 inFilePaths = cell(1, numel(movieData.channels_)); inFilePaths{1,iChan} = clsFile;
@@ -190,31 +191,6 @@ x = round(pt(1)); y = round(pt(2));
 if x<1||x>W||y<1||y>H, v=NaN; return; end
 xs = max(1,x-R):min(W,x+R); ys = max(1,y-R):min(H,y+R);
 v = mean(mean(img(ys,xs)));
-end
-
-% ===================================================================
-function ff = loadForceField(movieData, p)
-ff = [];
-pkgName = getfielddef(p,'ForcePackageName','TFMPackage');
-prcName = getfielddef(p,'ForceProcessName','ForceFieldCalculationProcess');
-iPr = movieData.getProcessIndex(prcName, 1, 0);
-if isempty(iPr)
-    warning('No %s found; traction will be NaN. Run the TFMPackage first.', prcName);
-    return;
-end
-fp = movieData.processes_{iPr};
-% try the process file paths, then its OutputDirectory
-cand = {};
-try, cand{end+1} = fp.outFilePaths_{1}; end %#ok<TRYNC>
-try, cand{end+1} = fullfile(fp.funParams_.OutputDirectory,'forceField.mat'); end %#ok<TRYNC>
-for c = 1:numel(cand)
-    fn = cand{c};
-    if ~isempty(fn) && exist(fn,'file')==2
-        S = load(fn);
-        if isfield(S,'forceField'), ff = S.forceField; return; end
-    end
-end
-warning('Could not load forceField from %s; traction will be NaN.', prcName);
 end
 
 % ===================================================================

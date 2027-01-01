@@ -84,9 +84,12 @@ classdef ForceFieldCalculationProcess < DataProcessingProcess
                         varargout{1}=s.(outputList{2})(iFrame);
                     end
                 else %This is for unshifted
+                    % forceFieldShifted (deformed configuration, SDC frame)
+                    % moved back to raw-image coordinates with each frame's
+                    % own SDC shift T(frame,:) = [row col]:
+                    % p_raw = p_sdc - [T(frame,2) T(frame,1)].
                     s = cached.load(obj.outFilePaths_{iOut}, '-useCache', ip.Results.useCache, outputList{2});
                     curField = s.(outputList{2})(iFrame);
-                    numPos = size(curField.pos,1);
                     iTFMPack = obj.owner_.getPackageIndex('TFMPackage');
                     tfmPackageHere=obj.owner_.packages_{iTFMPack}; iSDCProc=1;
                     SDCProc=tfmPackageHere.processes_{iSDCProc};
@@ -95,16 +98,12 @@ classdef ForceFieldCalculationProcess < DataProcessingProcess
                         iBeadChan = pSDC.iBeadChannel;
                         s = load(SDCProc.outFilePaths_{3,iBeadChan},'T');
                         T = s.T;
-                        Tr = affine2d([1 0 0; 0 1 0; fliplr(T(1, :)) 1]);
-                        invTr = invert(Tr);
-                        for ii=1:numPos
-                            curField.pos(ii,1)=curField.pos(ii,1)+invTr.T(3,1);
-                            curField.pos(ii,2)=curField.pos(ii,2)+invTr.T(3,2);
+                        for k = 1:numel(iFrame)
+                            if isempty(curField(k).pos), continue; end
+                            curField(k).pos = curField(k).pos - fliplr(T(iFrame(k), :));
                         end
-                        varargout{1}=curField;
-                    else
-                        varargout{1}=curField;
                     end
+                    varargout{1}=curField;
                 end
 %             elseif strcmp(output,outputList{5})
 %                 [OutputDirectory,tMapFolder] = fileparts(obj.outFilePaths_{2});
@@ -278,7 +277,7 @@ classdef ForceFieldCalculationProcess < DataProcessingProcess
                                 curMap2 = zeros(size(tMapMap(:,:,iFrame)));
                             end
                             for ii=fliplr(iFrame)
-                                Tr = affine2d([1 0 0; 0 1 0; (T(ii, :)) 1]);
+                                Tr = affine2d([1 0 0; 0 1 0; fliplr(T(ii, :)) 1]); % T is [row col]
                                 invTr = invert(Tr);
                                 if noStackRequired
                                     curMap2 = imwarp(curMap,invTr,'OutputView',ref_obj);
